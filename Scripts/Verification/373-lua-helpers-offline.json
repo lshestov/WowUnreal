@@ -1,0 +1,69 @@
+{
+  "description": "Right-click stock player links with and without a populated line ID, then open a dedicated whisper tab from the empty-ID link. Check Wrath split and Lua table iterator semantics.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and ChatFrame1 and ChatFrame1:IsVisible() and FriendsDropDown and DropDownList1 and FCFManager_GetNumDedicatedFrames and CloseDropDownMenus",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "function QALua27FindPopOut()\n    for i = 1, DropDownList1.numButtons do\n        local b = _G['DropDownList1Button'..i]\n        if b and b:IsVisible() and b:IsEnabled() and b.value == 'POP_OUT_CHAT' and b:GetText() == MOVE_TO_WHISPER_WINDOW then\n            QALua27PopOut = b:GetName()\n            return true\n        end\n    end\n    QALua27PopOut = nil\n    return false\nend\nChatFrame1:AddMessage('|Hplayer:QALuaFull:0:WHISPER|h[QALuaFull]|h')"
+    },
+    {
+      "op": "click_link",
+      "name": "ChatFrame1",
+      "data": "player:QALuaFull:0:WHISPER",
+      "button": "RightButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "DropDownList1:IsVisible() and FriendsDropDown.name == 'QALuaFull' and QALua27FindPopOut()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(FriendsDropDown.lineID == '0' and FriendsDropDown.chatType == 'WHISPER')\nCloseDropDownMenus()\nChatFrame1:AddMessage('|Hplayer:QALuaEmpty::WHISPER|h[QALuaEmpty]|h')"
+    },
+    {
+      "op": "click_link",
+      "name": "ChatFrame1",
+      "data": "player:QALuaEmpty::WHISPER",
+      "button": "RightButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "DropDownList1:IsVisible() and FriendsDropDown.name == 'QALuaEmpty'",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "01-empty-id-player-menu"
+    },
+    {
+      "op": "lua",
+      "code": "assert(FriendsDropDown.lineID == '' and FriendsDropDown.chatType == 'WHISPER', 'empty line ID must preserve the following chat type')\nassert(QALua27FindPopOut(), 'Move to Whisper Window must be visible')\nassert(FCFManager_GetNumDedicatedFrames('WHISPER', 'QALuaEmpty') == 0)"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QALua27PopOut"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "FCFManager_GetNumDedicatedFrames('WHISPER', 'QALuaEmpty') == 1",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local frame = FCFDock_GetSelectedWindow(GENERAL_CHAT_DOCK)\nassert(frame ~= ChatFrame1 and frame.isTemporary and frame.chatType == 'WHISPER' and frame.editBox:GetAttribute('tellTarget') == 'QALuaEmpty')\nassert(string.split == strsplit, 'Wrath string-table alias')\nlocal function same(want, ...)\n    assert(select('#', ...) == #want, 'wrong number of pieces')\n    for i = 1, #want do assert(select(i, ...) == want[i], 'wrong piece at '..i) end\nend\nsame({'', 'a', '', 'b', 'c', ''}, strsplit(':,', ':a::b,c,'))\nsame({'a', 'b::c'}, strsplit(':', 'a:b::c', 2))\nsame({'é', '', 'я'}, strsplit(':', 'é::я'))\nsame({''}, strsplit(':', ''))\nsame({'a:b'}, strsplit('', 'a:b'))\nsame({'a:b'}, strsplit(':', 'a:b', 1))\nsame({'a:b'}, strsplit(':', 'a:b', -1))\nlocal sentinel, visits = {}, 0\nassert(foreach == table.foreach and foreachi == table.foreachi)\nassert(foreach({player='fixture'}, function(k,v) assert(k == 'player' and v == 'fixture'); visits = visits + 1; return sentinel end) == sentinel and visits == 1)\nassert(foreach({player='fixture'}, function() return false end) == false)\nassert(select('#', foreach({player='fixture'}, function() end)) == 0)\nassert(foreachi({1, 2}, function(i,v) if i == 2 then return v end end) == 2)"
+    },
+    {
+      "op": "capture",
+      "name": "02-dedicated-whisper-tab"
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "HAL/PlatformFile.h"
 
 struct lua_State;
 class FWowLuaVM;
@@ -58,6 +59,10 @@ public:
 		const FString& Flags = FString(), uint32 SenderContext = 0);
     const FWowChatRecord* FindChatRecord(uint32 LineId, const FString& Name, const FString& Text) const;
     void RestoreChatHistory(FWowEventSystem& Previous);
+    static void RegisterPlayerLogging(lua_State* L);
+    void RestorePlayerLogging(FWowEventSystem& Previous);
+    bool IsCombatLogging() const { return CombatLogFile.IsValid(); }
+    void WriteCombatLog(lua_State* L, int32 First, int32 Count, bool bHasSpell);
 	void FireExplorationExperience(const FString& AreaName, uint32 Experience, bool bExperienceEnabled);
     void FireExperienceGain(class FWowPacketHandler& Packets, const struct FWowExperienceGain& Gain);
     void FirePetSpellNotice(uint32 SpellId, bool bLearned);
@@ -125,6 +130,11 @@ public:
 	static FString OpcodeToEvent(uint16 Opcode);
 
 private:
+    void WriteChatLog(uint8 Type, uint32 Language, const FString& Kind, const FString& Sender,
+        const FString& Message, const FString& DisplayChannel);
+    static int32 LuaPlayerLogging(lua_State* L, bool bCombat);
+    TUniquePtr<IFileHandle> ChatLogFile;
+    TUniquePtr<IFileHandle> CombatLogFile;
     uint32 NextChatLineId = 0;
     TArray<FWowChatRecord> ChatRecords;
     uint32 RecordChat(uint8 Type, uint64 SenderGuid, uint32 SenderContext, uint32 ChannelId,

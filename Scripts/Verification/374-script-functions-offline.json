@@ -1,0 +1,15 @@
+{
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and UnitLevel('player')==42 and ChatFrame1",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "local types={} for _,key in ipairs({\"AcceptTrade\",\"ApplyBarberShopStyle\",\"CalendarViewEventFrame_OnUpdate\",\"OfferPetition\",\"QueryGuildEventLog\",\"RequestBattlefieldScoreData\",\"SignPetition\",\"TurnInGuildCharter\",\"VehicleAimDownStart\",\"VehicleAimDownStop\",\"VehicleAimUpStart\",\"VehicleAimUpStop\"}) do types[#types+1]=type(rawget(_G,key)) end print('UIXML_FUNCTION 0 '..table.concat(types,','))"
+    }
+  ]
+}

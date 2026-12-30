@@ -337,8 +337,13 @@ Use the smallest check that distinguishes the fix from the known failure. Reuse 
 - [x] [Equip before item data arrives](Docs/InterfaceStatus.md#equipping-an-item-before-the-template-arrives). Compare one bag click and the returned item GUID on both builds. Keep remote clothing queries separate from local inventory changes.
 - [x] [Delayed item actions, remote clothing and foot placement](Docs/InterfaceStatus.md#delayed-item-actions-remote-clothing-and-foot-placement). Verify one-click equipment and food with a late reply, pace appearance requests and measure both feet against terrain. The 32-player query test is synthetic.
 - [ ] Profile frame times and appearance latency in a populated city. Recheck peer placement on interior floors and moving platforms.
-- [ ] Verify successful nine-signature guild registration, 3v3 and 5v5 registration and manual banner selection.
-- [ ] Verify menu actions after a change of target or permissions, and behavior with all four confirmation dialogs occupied. Continue tracking the [classified inventory](Docs/InterfaceStatus.md#classifying-the-remaining-framexml-calls).
+- [x] [Charters and banner colors](Docs/InterfaceStatus.md#charters-and-banner-colors). Verify a nine-signature guild, 3v3 and 5v5 teams and the banner color picker with confirmation and cancellation.
+- [x] [Menu actions and confirmations](Docs/InterfaceStatus.md#menu-actions-and-confirmations). Check stale party, guild and arena selections, role changes and four occupied dialogs.
+- [x] [Lua result lists and player logs](Docs/InterfaceStatus.md#lua-result-lists-and-player-logs). Restore unpack and select ranges, empty chat link fields, iteration results and both log commands. Verify the files after ReloadUI.
+- [ ] Render creatures made of particles without a triangle mesh and verify the Nagrand gas cloud (22460).
+- [ ] Check the incoming trade ignore response in both directions, including unblock and the message shown to the initiator.
+- [ ] Restore chair interaction, previews, cancellation and purchases at the barber shop. Check appearance after login.
+- [ ] Continue the [classified inventory](Docs/InterfaceStatus.md#classifying-the-remaining-framexml-calls) and compare stock Lua helpers, item links and chat formatting with build 12340.
 - [x] [Ground spell indicators](Docs/InterfaceStatus.md#ground-spell-indicators) show the radius and range on terrain and inn floors. Compare the pet spell on open ground with a cast by the rock and record the actual server response. Keep vehicle range and liquid surfaces for a separate check.
 - [x] [Main menu performance tooltip](Docs/InterfaceStatus.md#main-menu-performance-tooltip) updates while open and reports sampled Lua usage including a newly loaded addon.
 - [x] The stock Breath bar shows the server's remaining air, refill and stop. Packaged scenario 75 checks the caption over its fill and waits for the bar to disappear after resurfacing.

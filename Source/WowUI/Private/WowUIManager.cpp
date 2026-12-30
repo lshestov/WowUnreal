@@ -386,6 +386,8 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
 	WowPetActionUi::InstallTooltipRefresh(*LuaVM);
     WowLuaApi::InstallQuestConfirmationDialog(*LuaVM);
     WowLuaApi::InstallHunterPetDialogs(*LuaVM);
+    WowLuaApi::InstallUnitMenuGuards(*LuaVM);
+    WowLuaApi::InstallArenaBannerColorPicker(*LuaVM);
 
     // The stock name is centred over a slightly wider painted strip. Use its
     // available width so Slate's glyph advances don't cut off the two ends.
@@ -837,6 +839,7 @@ void UWowUIManager::ProcessPendingReload()
     bUILoaded=false;
     InitializeCore();
     EventSystem->RestoreChatHistory(*PreviousEvents);
+    EventSystem->RestorePlayerLogging(*PreviousEvents);
     UIContext->ResolveActor=MoveTemp(Resolver); UIContext->SelectedRows=MoveTemp(Rows);
     UIContext->ResolveArea=MoveTemp(AreaResolver);
     UIContext->KeyDown=MoveTemp(KeyResolver);

@@ -7,7 +7,8 @@
 class FWowUiTestPeer
 {
 public:
-    bool Start(const FString& Fixture,uint64 MainGuid,bool CleanupOnly=false);
+    bool Start(const FString& Fixture, uint64 MainGuid, bool CleanupOnly = false, uint64 ExpectedFounderGuid = 0,
+        uint32 ArenaFounderSize = 0);
     void Tick();
     void Stop();
     bool LogoutKeepingCharacter();
@@ -21,6 +22,8 @@ private:
     TStrongObjectPtr<UWowConnectionManager> Client;
     FString Path,Token,Character,Failure,LastPhase;
     uint64 MasterGuid=0,CharacterGuid=0;
+    uint64 FounderGuid = 0;
+    uint32 FounderArenaSize = 0;
     uint64 SigningPetitionGuid = 0;
     uint32 SigningPetitionId = 0;
     bool Creating=false,Entering=false,Stopping=false,Deleting=false,Finished=false,Cleanup=false,WorldReady=false;

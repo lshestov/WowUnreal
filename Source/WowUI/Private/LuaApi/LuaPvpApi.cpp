@@ -699,6 +699,31 @@ void WowLuaApi::RegisterPvpApi(lua_State* L)
     Reg(L,"GetNumWorldStateUI",[](lua_State* S)->int {lua_pushinteger(S,WorldRows(GetContext(S),false).Num()); return 1;});
     Reg(L,"GetWorldStateUIInfo",[](lua_State* S)->int {auto* C=GetContext(S); const auto* H=Handler(C); const auto Rows=WorldRows(C,false); const int32 I=luaL_checkinteger(S,1)-1; if(!H || !Rows.IsValidIndex(I)) return 0; const auto& R=*Rows[I]; lua_pushinteger(S,R.Type); lua_pushinteger(S,H->WorldStates.FindRef(R.Variable)); String(S,FormatState(C,R.Text)); String(S,FormatState(C,R.Icon)); String(S,FormatState(C,R.DynamicIcon)); String(S,FormatState(C,R.Tooltip)); String(S,FormatState(C,R.DynamicTooltip)); String(S,R.ExtendedUi); for(auto Id:R.Extended) lua_pushinteger(S,H->WorldStates.FindRef(Id)); return 11;});
     Reg(L,"GetArenaTeam",Team);
+    Reg(L, "IdleWowArenaTeamId", [](lua_State* S) -> int
+    {
+        const uint32 Id = TeamId(GetContext(S), luaL_checkinteger(S, 1));
+        if (!Id) return 0;
+        lua_pushinteger(S, Id);
+        return 1;
+    });
+    Reg(L, "IdleWowArenaMemberGuid", [](lua_State* S) -> int
+    {
+        const int32 Slot = luaL_checkinteger(S, 1);
+        const FString Name = UTF8_TO_TCHAR(luaL_checkstring(S, 2));
+        const auto* Team = ArenaTeam(GetContext(S), Slot);
+        if (!Team || Name.IsEmpty()) return 0;
+
+        const FWowPvpState::FArenaMember* Match = nullptr;
+        for (const auto& Member : Team->Members)
+        {
+            if (!Member.Name.Equals(Name, ESearchCase::IgnoreCase)) continue;
+            if (Match) return 0;
+            Match = &Member;
+        }
+        if (!Match || !Match->Guid) return 0;
+        String(S, FString::Printf(TEXT("0x%016llX"), static_cast<unsigned long long>(Match->Guid)));
+        return 1;
+    });
     Reg(L,"GetNumArenaTeams",[](lua_State* S)->int {auto* C=GetContext(S); int N=0; for(int I=1;I<=3;++I) N+=TeamId(C,I)!=0; lua_pushinteger(S,N); return 1;});
     Reg(L,"GetNumArenaOpponents",[](lua_State* S)->int {auto* C=GetContext(S); lua_pushinteger(S,C?C->ArenaOpponents.Num():0); return 1;});
     Reg(L,"IsInArenaTeam",[](lua_State* S)->int {auto* C=GetContext(S); bool In=false; for(int I=1;I<=3;++I) In|=TeamId(C,I)!=0; Flag(S,In); return 1;});

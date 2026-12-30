@@ -33,7 +33,11 @@ output:close()
 """
 
 
-def sources(root):
+def script_tag(tag):
+    return tag.startswith('On') or tag in ('Script', 'PreClick', 'PostClick')
+
+
+def sources(root, script_functions=None):
     for path in sorted(root.rglob('*')):
         ext = path.suffix.lower()
         if ext not in ('.xml', '.lua'):
@@ -46,7 +50,15 @@ def sources(root):
         tree = ET.fromstring(text)
         for i, element in enumerate(tree.iter()):
             tag = element.tag.rsplit('}', 1)[-1]
-            if (tag.startswith('On') or tag in ('Script', 'PreClick', 'PostClick')) and (element.text or '').strip():
+            if script_functions is not None and tag == 'Scripts':
+                for index, handler in enumerate(element):
+                    event = handler.tag.rsplit('}', 1)[-1]
+                    name = handler.get('function', '')
+                    # A Lua body or file takes precedence over the function attribute.
+                    if (script_tag(event) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', name)
+                            and not handler.get('file') and not (handler.text or '').strip()):
+                        script_functions[name].append(f'{label}#Scripts[{i}]/{event}[{index}]')
+            if script_tag(tag) and (element.text or '').strip():
                 yield f'{label}#{tag}[{i}]', element.text
 
 
@@ -180,6 +192,37 @@ def check_log(log, keys):
     return {k: sorted(name for name, code in values.items() if code != 'f') for k, values in seen.items()}
 
 
+def script_probe(names):
+    steps = [dict(op='lua_wait', condition="PlayerFrame and UnitLevel('player')==42 and ChatFrame1", timeout=30)]
+    for index in range(0, len(names), 70):
+        values = ','.join(json.dumps(name) for name in names[index:index + 70])
+        code = (f"local types={{}} for _,key in ipairs({{{values}}}) do "
+                "types[#types+1]=type(rawget(_G,key)) end "
+                f"print('UIXML_FUNCTION {index} '..table.concat(types,','))")
+        steps.append(dict(op='lua', code=code))
+    return dict(character='', offlineFixture='dwarf-warrior', steps=steps)
+
+
+def check_script_log(log, names):
+    text = log.read_text(encoding='utf-8-sig', errors='replace')
+    rows = {}
+    pattern = r'(?:\[Lua\]|ScrollingMessageFrame:AddMessage:) UIXML_FUNCTION (\d+) ([a-z,]+)\s*$'
+    types = {'nil', 'boolean', 'number', 'string', 'table', 'function', 'userdata', 'thread'}
+    for offset, raw_types in re.findall(pattern, text, re.M):
+        index = int(offset)
+        batch = raw_types.split(',')
+        expected = names[index:index + 70]
+        if len(batch) != len(expected) or not set(batch) <= types:
+            raise ValueError(f'Invalid XML script function runtime batch at offset {index}')
+        for name, value in zip(expected, batch):
+            if name in rows:
+                raise ValueError(f'Duplicate XML script function {name} in log')
+            rows[name] = value
+    if len(rows) != len(names):
+        raise ValueError(f'Incomplete XML script function sample ({len(rows)} of {len(names)})')
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('interface', type=Path)
@@ -187,8 +230,11 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('--probe', type=Path, help='Write a matching Invoke-OfflineHudCapture scenario')
     parser.add_argument('--log', type=Path, help='Read the client.log from that same scenario')
+    parser.add_argument('--script-probe', type=Path, help='Write a separate probe for unsampled XML script functions')
+    parser.add_argument('--script-log', type=Path, help='Read the client.log from that separate probe')
     args = parser.parse_args()
-    batch = list(sources(args.interface))
+    script_functions = defaultdict(list)
+    batch = list(sources(args.interface, script_functions))
     if not batch:
         parser.error('No UI sources')
     sample = ('control', 'function T(o) o:Show() return GlobalValue(1) end')
@@ -199,6 +245,7 @@ def main():
     for label, bytecode in chunks:
         for kind, name, line in scan(bytecode):
             calls[kind][name].append(f'{label}:{line}')
+    calls['scriptFunction'] = script_functions
     counts = {k: {'names': len(v), 'sites': sum(map(len, v.values()))} for k, v in calls.items()}
     report = dict(sources=len(batch), counts=counts, sites=calls)
     if args.probe or args.log:
@@ -208,6 +255,22 @@ def main():
             args.probe.write_text(json.dumps(spec, indent=2), encoding='utf-8')
         if args.log:
             report['nonFunctions'] = check_log(args.log, keys)
+    # Keep the existing raw sample and its order. A global write indicates a
+    # Lua-provided name, but it does not prove that the name is callable or loaded.
+    raw_names = calls['directCall'].keys() - calls['globalWrite'].keys()
+    known_raw = sorted(script_functions.keys() & raw_names)
+    supplemental = sorted(script_functions.keys() - raw_names - calls['globalWrite'].keys())
+    coverage = dict(inRawProbe=known_raw, writtenInLua=sorted(script_functions.keys() & calls['globalWrite'].keys()),
+                    supplementalProbe=supplemental)
+    if args.log:
+        raw_non_functions = set(report['nonFunctions']['raw'])
+        coverage['rawFunctions'] = [name for name in known_raw if name not in raw_non_functions]
+        coverage['rawNonFunctions'] = [name for name in known_raw if name in raw_non_functions]
+    if args.script_probe:
+        args.script_probe.write_text(json.dumps(script_probe(supplemental), indent=2), encoding='utf-8')
+    if args.script_log:
+        coverage['supplementalTypes'] = check_script_log(args.script_log, supplemental)
+    report['scriptFunctionCoverage'] = coverage
     args.output.write_text(json.dumps(report, sort_keys=True, indent=2), encoding='utf-8')
     print(len(batch), counts)
 

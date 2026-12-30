@@ -639,11 +639,20 @@ void FWowPacketHandler::ParseMessageChat(FPacketReader& R,bool Gm)
     }
     if(!R.CanRead(4)) return;
     uint32 MsgLen = R.ReadU32();
-    if(!MsgLen || MsgLen>uint32(R.Remaining()) || !R.CanRead(MsgLen+1) || R.Data[R.Pos+MsgLen-1]!=0) return;
-    FString Message = R.ReadCString();
-    uint8 ChatTag = R.ReadU8();
+    if (!MsgLen || MsgLen >= uint32(R.Remaining()) || R.Data[R.Pos + MsgLen - 1] != 0) return;
+    const int32 MessageStart = R.Pos;
+    const FString Message = R.ReadCString();
+    if (uint32(R.Pos - MessageStart) != MsgLen) return;
+    const uint8 ChatTag = R.ReadU8();
     uint32 Achievement=0;
     if(Type==48 || Type==49) {if(R.Remaining()!=4) return; Achievement=R.ReadU32(); if(!Achievement) return;}
+    if (R.Remaining()) return;
+    if (Language != MAX_uint32 && Type != MAX_uint8)
+    {
+        const FTCHARToUTF8 Text(*Message);
+        if (uint32(Text.Length()) != MsgLen - 1 || FMemory::Memcmp(Text.Get(), R.Data + MessageStart, Text.Length()) != 0)
+            return;
+    }
 
     if (Monster)
     {

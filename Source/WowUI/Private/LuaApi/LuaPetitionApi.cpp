@@ -1,6 +1,7 @@
 #include "LuaApiRegistry.h"
 #include "WowConnectionManager.h"
 #include "WowEventSystem.h"
+#include "WowLuaVM.h"
 
 #if __has_include("lua.h")
 extern "C" {
@@ -192,6 +193,35 @@ void RegisterPetitionFunction(lua_State* L, const char* Name, lua_CFunction Func
     lua_pushcfunction(L, Function);
     lua_setglobal(L, Name);
 }
+}
+
+void WowLuaApi::InstallArenaBannerColorPicker(FWowLuaVM& Lua)
+{
+    // The stock banner opener only sets func on the shared picker. Use its
+    // standard entry point to give each banner channel its own rollback state.
+    Lua.ExecuteString(TEXT(R"LUA(
+if type(PVPBannerFrame_OpenColorPicker) ~= 'function' or type(OpenColorPicker) ~= 'function' then return end
+
+function PVPBannerFrame_OpenColorPicker(_, texture)
+    local update
+    if texture == PVPBannerFrameStandardEmblem then
+        update = PVPBannerFrame_SetEmblemColor
+    elseif texture == PVPBannerFrameStandardBorder then
+        update = PVPBannerFrame_SetBorderColor
+    elseif texture == PVPBannerFrameStandardBanner then
+        update = PVPBannerFrame_SetBannerColor
+    else
+        return
+    end
+
+    local r, g, b, alpha = texture:GetVertexColor()
+    OpenColorPicker({r = r, g = g, b = b, swatchFunc = update,
+        cancelFunc = function(previous)
+            texture.r, texture.g, texture.b = previous.r, previous.g, previous.b
+            texture:SetVertexColor(previous.r, previous.g, previous.b, alpha)
+        end})
+end
+)LUA"), TEXT("=ArenaBannerColorPicker"));
 }
 
 void WowLuaApi::RegisterPetitionApi(lua_State* L)
@@ -569,6 +599,7 @@ void WowLuaApi::UpdatePetitionState(lua_State* L)
     }
 }
 #else
+void WowLuaApi::InstallArenaBannerColorPicker(FWowLuaVM&) {}
 void WowLuaApi::RegisterPetitionApi(lua_State*) {}
 void WowLuaApi::UpdatePetitionState(lua_State*) {}
 bool WowLuaApi::UsePetitionItem(FWowLuaContext*, uint64, uint32, const FWowItemTemplate*) { return false; }

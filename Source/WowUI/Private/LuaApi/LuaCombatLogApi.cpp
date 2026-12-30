@@ -351,6 +351,13 @@ void FWowCombatLogUi::Dispatch(lua_State* L,const FWowCombatEntry& Entry)
     }
     const auto& Delivered = Published.IsSet() ? Published.GetValue() : Entry;
     V->Active = Delivered;
+    if (C->EventSystem->IsCombatLogging())
+    {
+        const int32 Top = lua_gettop(L);
+        const int32 Count = Push(L, &Delivered);
+        C->EventSystem->WriteCombatLog(L, Top + 1, Count, Delivered.Spell != 0);
+        lua_settop(L, Top);
+    }
     C->EventSystem->FireEventTyped(TEXT("COMBAT_LOG_EVENT_UNFILTERED"), [&](lua_State* S) { return Push(S, &Delivered); });
     if (Matches(L, Delivered)) C->EventSystem->FireEventTyped(TEXT("COMBAT_LOG_EVENT"), [&](lua_State* S) { return Push(S, &Delivered); });
     if (bLocalFailure && !Error.bSilent)

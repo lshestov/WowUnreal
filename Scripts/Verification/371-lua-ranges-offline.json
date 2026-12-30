@@ -1,0 +1,16 @@
+{
+  "description": "Verify the built-in Lua 5.1 unpack and select functions with ranges, holes, negative indices and multiple results.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible()",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "local function check(name, ok)\n    if not ok then print(\"QA_BAD_RANGE \"..name) end\n    return ok\nend\nlocal negative=check(\"select(-1)\",select(-1,'a',false,'b')=='b')\nlocal bounds=check(\"select(0)\",not pcall(select,0,'a'))\nlocal narrow=check(\"unpack\",select('#',unpack({1,2,3,4},2,3))==2)\nassert(negative and bounds and narrow, \"Lua array and tail selection\")\nlocal function pack(...)\n    return {n=select('#',...),...}\nend\nlocal function expect(label,actual,...)\n    local expected=pack(...)\n    assert(actual.n==expected.n,label..': expected '..expected.n..' results, got '..actual.n)\n    for i=1,expected.n do\n        assert(actual[i]==expected[i],label..': different value at result '..i)\n    end\nend\nlocal dense={'one',false,'three','four'}\nexpect('default range',pack(unpack(dense)),'one',false,'three','four')\nexpect('both bounds inclusive',pack(unpack(dense,2,3)),false,'three')\nexpect('nil lower bound',pack(unpack(dense,nil,2)),'one',false)\nexpect('omitted upper bound',pack(unpack(dense,3)),'three','four')\nexpect('nil upper bound',pack(unpack(dense,4,nil)),'four')\nexpect('empty table',pack(unpack({})))\nexpect('descending range',pack(unpack(dense,3,2)))\nexpect('descending negative range',pack(unpack(dense,-1,-2)))\nexpect('singleton missing value',pack(unpack(dense,5,5)),nil)\nlocal sparse={[-3]='L',[-1]=false,[0]='zero',[2]='R',[4]='end'}\nexpect('negative indices through zero',pack(unpack(sparse,-3,0)),'L',nil,false,'zero')\nexpect('range crosses zero',pack(unpack(sparse,-1,2)),false,'zero',nil,'R')\nexpect('missing endpoints and holes',pack(unpack(sparse,1,5)),nil,'R',nil,'end',nil)\nexpect('all nil range',pack(unpack({},-1,1)),nil,nil,nil)\nexpect('adjusted call arguments',pack(unpack(dense,2,3),'tail'),false,'tail')\nlocal a,b,c,d,e=unpack(sparse,1,5)\nassert(a==nil and b=='R' and c==nil and d=='end' and e==nil,'multi-assignment did not preserve holes')\nprint('QA_UNPACK_LUA51_RANGE_NIL_MULTIPLE')\nexpect('select from end',pack(select(-2,'a',nil,'z')),nil,'z')\nexpect('select first',pack(select(-3,1,2,3)),1,2,3)\nexpect('past end',pack(select(3,'a','b')))\nassert(not pcall(select,-4,1,2,3))\nassert(not pcall(select))\nprint('QA_SELECT_LUA51_RANGE_NIL_MULTIPLE')"
+    }
+  ]
+}

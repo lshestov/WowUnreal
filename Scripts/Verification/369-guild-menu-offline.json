@@ -1,0 +1,64 @@
+{
+  "description": "Exercise the original guild leadership menu and confirmation with four occupied StaticPopup frames, a freed slot, and changed guild authority.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and GuildFrame and FriendsDropDown and StaticPopup4 and FriendsFrame_ShowDropdown",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "local q={guild=101,leader=true,member=true,shown={},calls={},saved={}}\nQAMenu26Guild=q\nfunction q.patch(key,replacement)\n    q.saved[#q.saved+1]={key,_G[key]}\n    _G[key]=replacement\nend\nq.patch('IsInGuild',function() return q.guild and 1 or nil end)\nq.patch('IsGuildLeader',function() return q.guild and q.leader and 1 or nil end)\nq.patch('UnitIsInMyGuild',function(name) return q.member and (name=='Alris' or name=='Berin') and 1 or nil end)\nq.patch('GetGuildInfo',function(unit) if unit=='player' and q.guild then return 'QA Menu Guild',q.leader and 'Guild Master' or 'Member',q.leader and 0 or 4 end end)\nq.patch('IdleWowGuildId',function() return q.guild end)\nq.patch('GuildSetLeader',function(name) q.calls[#q.calls+1]={name=name,guild=q.guild} end)\nfunction q.open(name)\n    FriendsFrame_ShowDropdown(name or 'Alris',1,nil,nil,nil,1)\n    assert(UIDROPDOWNMENU_OPEN_MENU==FriendsDropDown and FriendsDropDown.which=='FRIEND')\nend\nfunction q.button()\n    for i=1,DropDownList1.numButtons do\n        local row=_G['DropDownList1Button'..i]\n        if row:IsVisible() and row.value=='GUILD_PROMOTE' then return row end\n    end\nend\nfunction q.confirm()\n    return StaticPopup_FindVisible('CONFIRM_GUILD_PROMOTE')\nend\nfunction q.click()\n    local row=assert(q.button(),'The original guild menu omitted its promotion row')\n    assert(row:IsEnabled()==1)\n    UIDropDownMenuButton_OnClick(row)\nend\nfunction q.fill()\n    assert(STATICPOPUP_NUMDIALOGS==4 and not q.confirm())\n    for i=1,4 do\n        local key='QA_MENU26_OCCUPIED_'..i\n        StaticPopupDialogs[key]={text='Occupied confirmation '..i,button1=OKAY,timeout=0,whileDead=1}\n        q.shown[i]=assert(StaticPopup_Show(key))\n    end\nend\nfunction q.occupied(n)\n    for i=1,n do\n        local frame=q.shown[i]\n        assert(frame:IsVisible() and frame.which=='QA_MENU26_OCCUPIED_'..i)\n    end\nend\nToggleFriendsPanel()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "FriendsFrame:IsVisible() and FriendsFrameTab3:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "FriendsFrameTab3",
+      "label": "open-original-guild-tab"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GuildFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAMenu26Guild; q.fill(); q.open(); assert(q.button()); q.occupied(4)"
+    },
+    {
+      "op": "capture",
+      "name": "01-full-confirmations-before-promotion"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAMenu26Guild\nlocal ok,message=pcall(q.click)\nassert(ok,'A full confirmation stack throws in the stock guild menu: '..tostring(message))\nq.occupied(4)\nassert(not DropDownList1:IsVisible() and not q.confirm() and #q.calls==0)\nq.shown[4]:Hide()\nq.open()\nq.click()\nlocal dialog=assert(q.confirm())\nassert(dialog.data=='Alris' and _G[dialog:GetName()..'Text']:GetText():find('Alris',1,true))\nq.occupied(3)"
+    },
+    {
+      "op": "capture",
+      "name": "02-leadership-confirmation-with-one-free-slot"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAMenu26Guild\nlocal dialog=assert(q.confirm())\nFriendsDropDown.name='Berin'\nStaticPopup_OnClick(dialog,1)\nassert(#q.calls==1 and q.calls[1].name=='Alris' and q.calls[1].guild==101 and not q.confirm())\nq.open()\nq.click()\ndialog=assert(q.confirm())\nq.guild=202\nStaticPopup_OnClick(dialog,1)\nassert(#q.calls==1 and not q.confirm(),'A stale confirmation applied in another guild')"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAMenu26Guild\nq.open()\nq.leader=false\nq.click()\nassert(not q.confirm() and #q.calls==1,'The stale menu opened an unauthorized leadership confirmation')\nq.leader=true\nq.open()\nq.click()\nassert(q.confirm())\nq.member=false"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not QAMenu26Guild.confirm()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAMenu26Guild\nq.occupied(3)\nassert(#q.calls==1)\nfor i=1,4 do\n    StaticPopup_Hide('QA_MENU26_OCCUPIED_'..i)\n    StaticPopupDialogs['QA_MENU26_OCCUPIED_'..i]=nil\nend\nfor _,original in ipairs(q.saved) do _G[original[1]]=original[2] end\nCloseDropDownMenus()\nprint('QA_MENU26 guild stack and current authority')"
+    }
+  ]
+}

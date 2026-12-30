@@ -1,0 +1,100 @@
+{
+  "description": "Verify both player log toggles, retained handles, and the 12340 file format for swing damage, aura, dispel and environmental damage without changing the combat Lua tuple.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME:IsVisible() and ChatEdit_SendText",
+      "timeout": 30
+    },
+    {
+      "op": "offline_player_logging",
+      "marker": 1
+    },
+    {
+      "op": "lua",
+      "code": "function QALogSlash(command, expected)\n    local frame = DEFAULT_CHAT_FRAME\n    local edit = ChatEdit_ChooseBoxForSend(frame)\n    edit:SetText(command)\n    ChatEdit_SendText(edit, 0)\n    local last = frame:GetNumMessages()\n    assert(edit:GetText() == '' and last > 0 and frame:GetMessageInfo(last) == expected, command)\nend\nQALogSlash('/chatlog', CHATLOGENABLED)\nassert(LoggingChat() == 1 and LoggingCombat() == nil)"
+    },
+    {
+      "op": "capture",
+      "name": "01-chat-logging-enabled"
+    },
+    {
+      "op": "offline_player_logging",
+      "marker": 2
+    },
+    {
+      "op": "lua",
+      "code": "QALogSlash('/combatlog', COMBATLOGENABLED)\nassert(LoggingChat() == 1 and LoggingCombat() == 1)\nChatFrame_RemoveMessageGroup(DEFAULT_CHAT_FRAME, 'SAY')\nassert(not DEFAULT_CHAT_FRAME:IsEventRegistered('CHAT_MSG_SAY'))\nCombatLogResetFilter()\nCombatLogAddFilter('SPELL_HEAL')"
+    },
+    {
+      "op": "capture",
+      "name": "02-combat-logging-enabled"
+    },
+    {
+      "op": "offline_player_logging",
+      "marker": 3
+    },
+    {
+      "op": "lua",
+      "code": "local rows={}\nlocal observer=CreateFrame('Frame',nil,UIParent)\nQACombatFile={rows=rows,observer=observer}\nobserver:RegisterEvent('COMBAT_LOG_EVENT_UNFILTERED')\nobserver:SetScript('OnEvent',function(_,_,...)\n    local row={...}\n    local kind=row[2]\n    if row[3]=='0x0000000000001A04' or kind=='ENVIRONMENTAL_DAMAGE' and row[10]==26132 then\n        assert(not rows[kind], 'Duplicate combat delivery '..kind)\n        rows[kind]=row\n    end\nend)"
+    },
+    {
+      "op": "offline_combat_log_formats"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QACombatFile\nq.observer:UnregisterAllEvents()\nlocal swing=assert(q.rows.SWING_DAMAGE)\nassert(swing[9]==26131 and swing[10]==0 and swing[11]==1 and swing[12]==nil and swing[13]==nil\n       and swing[14]==nil and swing[15]==1 and swing[16]==nil and swing[17]==nil)\nlocal aura=assert(q.rows.SPELL_AURA_APPLIED)\nassert(aura[9]==1243 and aura[10]=='Power Word: Fortitude' and aura[11]==2 and aura[12]=='BUFF')\nlocal dispel=assert(q.rows.SPELL_DISPEL)\nassert(dispel[9]==527 and dispel[10]=='Dispel Magic' and dispel[11]==2 and dispel[12]==1243\n       and dispel[13]=='Power Word: Fortitude' and dispel[14]==2 and dispel[15]=='BUFF')\nlocal lava=assert(q.rows.ENVIRONMENTAL_DAMAGE)\nassert(lava[9]=='LAVA' and lava[10]==26132 and lava[11]==0 and lava[12]==4 and lava[13]==19\n       and lava[14]==nil and lava[15]==37 and lava[16]==nil and lava[17]==nil and lava[18]==nil)\nprint('QA_COMBAT25 CombatLog Lua tuple preserved')"
+    },
+    {
+      "op": "lua",
+      "code": "local chat = DEFAULT_CHAT_FRAME\nfor i = 1, chat:GetNumMessages() do\n    assert(not chat:GetMessageInfo(i):find('QA_API26_3', 1, true), 'the disabled SAY group has no visible fixture text')\nend\nQAPlayerLogOldVm = true\nReloadUI()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not QAPlayerLogOldVm and PlayerFrame and PlayerFrame:IsVisible() and DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME:IsVisible() and ChatEdit_SendText",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "function QALogSlash(command, expected)\n    local frame = DEFAULT_CHAT_FRAME\n    local edit = ChatEdit_ChooseBoxForSend(frame)\n    edit:SetText(command)\n    ChatEdit_SendText(edit, 0)\n    local last = frame:GetNumMessages()\n    assert(edit:GetText() == '' and last > 0 and frame:GetMessageInfo(last) == expected, command)\nend\nassert(LoggingChat() == 1 and LoggingCombat() == 1, 'reload preserves both handles')"
+    },
+    {
+      "op": "offline_player_logging",
+      "marker": 4
+    },
+    {
+      "op": "lua",
+      "code": "QALogSlash('/chatlog', CHATLOGDISABLED)\nassert(LoggingChat() == nil and LoggingCombat() == 1)"
+    },
+    {
+      "op": "offline_player_logging",
+      "marker": 5
+    },
+    {
+      "op": "lua",
+      "code": "QALogSlash('/combatlog', COMBATLOGDISABLED)\nassert(LoggingChat() == nil and LoggingCombat() == nil)"
+    },
+    {
+      "op": "capture",
+      "name": "03-both-logs-disabled"
+    },
+    {
+      "op": "offline_player_logging",
+      "marker": 6
+    },
+    {
+      "op": "lua",
+      "code": "QALogSlash('/chatlog', CHATLOGENABLED)\nQALogSlash('/combatlog', COMBATLOGENABLED)"
+    },
+    {
+      "op": "offline_player_logging",
+      "marker": 7
+    },
+    {
+      "op": "lua",
+      "code": "QALogSlash('/chatlog', CHATLOGDISABLED)\nQALogSlash('/combatlog', COMBATLOGDISABLED)\nassert(LoggingChat() == nil and LoggingCombat() == nil)"
+    }
+  ]
+}

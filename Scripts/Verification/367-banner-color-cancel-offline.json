@@ -1,0 +1,235 @@
+{
+  "description": "Reproduce emblem Cancel with a fresh picker and after committing the stock Say palette; confirm another emblem color and advance the emblem style again.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and PVPBannerFrame and ColorPickerFrame and ChatConfigChatSettingsLeftCheckBox1ColorSwatch",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "QABanner={}\nfunction QABanner.chatRgb()\n    local r,g,b=GetMessageTypeColor('SAY')\n    return {r,g,b}\nend\nQABanner.chatSaved=QABanner.chatRgb()\nQABanner.emblem=PVPBannerFrameStandardEmblem\nQABanner.border=PVPBannerFrameStandardBorder\nQABanner.background=PVPBannerFrameStandardBanner\nfunction QABanner.near(color,...)\n    local actual={...}\n    for i=1,#color do if not actual[i] or math.abs(color[i]-actual[i])>0.005 then return false end end\n    return true\nend\nfunction QABanner.seed()\n    QABanner.emblem:SetVertexColor(64/255,138/255,204/255,0.75)\n    QABanner.border:SetVertexColor(207/255,136/255,69/255,1)\n    QABanner.background:SetVertexColor(172/255,68/255,172/255,1)\n    QABanner.original={QABanner.emblem:GetVertexColor()}\n    QABanner.borderColor={QABanner.border:GetVertexColor()}\n    QABanner.backgroundColor={QABanner.background:GetVertexColor()}\n    QABanner.icon=QABanner.emblem.id\nend\nfunction QABanner.sameOtherChannels()\n    return QABanner.near(QABanner.borderColor,QABanner.border:GetVertexColor()) and\n           QABanner.near(QABanner.backgroundColor,QABanner.background:GetVertexColor())\nend\nassert(not ColorPickerFrame:IsVisible() and not ColorPickerFrame.cancelFunc)\nPVPBannerFrame.teamSize=3\nShowUIPanel(PVPBannerFrame)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PVPBannerFrame:IsVisible() and PVPColorPickerButton1:IsVisible()",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "QABanner.seed()"
+    },
+    {
+      "op": "click_frame",
+      "name": "PVPColorPickerButton1",
+      "label": "open-emblem-first"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ColorPickerFrame:IsVisible() and not OpacitySliderFrame:IsVisible()",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "assert(QABanner.near({unpack(QABanner.original,1,3)},ColorPickerFrame:GetColorRGB()))"
+    },
+    {
+      "op": "click_frame",
+      "name": "ColorPickerFrame",
+      "label": "pick-emblem-red",
+      "xFraction": 0.08196721311475409,
+      "yFraction": 0.48
+    },
+    {
+      "op": "lua",
+      "code": "local r,g,b=ColorPickerFrame:GetColorRGB()\nassert(r>0.65 and g<0.24 and b<0.24 and QABanner.near({r,g,b,.75},QABanner.emblem:GetVertexColor()))\nassert(QABanner.sameOtherChannels())"
+    },
+    {
+      "op": "capture",
+      "name": "01-red-emblem-preview"
+    },
+    {
+      "op": "click_frame",
+      "name": "ColorPickerCancelButton",
+      "label": "cancel-fresh-emblem"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not ColorPickerFrame:IsVisible() and PVPBannerFrame:IsVisible()",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "QABanner.freshRestored=QABanner.near(QABanner.original,QABanner.emblem:GetVertexColor())\nprint('QA_BANNER_FRESH_ROLLBACK',QABanner.freshRestored)\nassert(QABanner.sameOtherChannels() and QABanner.emblem.id==QABanner.icon)"
+    },
+    {
+      "op": "capture",
+      "name": "02-emblem-after-fresh-cancel"
+    },
+    {
+      "op": "lua",
+      "code": "HideUIPanel(PVPBannerFrame)\nChangeChatColor('SAY',.22,.58,.86)\nQABanner.chatBefore=QABanner.chatRgb()\nFCF_Tab_OnClick(ChatFrame1Tab,'RightButton')\nCloseDropDownMenus()\nShowUIPanel(ChatConfigFrame)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ChatConfigFrame:IsVisible() and ChatConfigChatSettingsLeftCheckBox1ColorSwatch:IsVisible() and ChatConfigChatSettingsLeftCheckBox1ColorSwatch.type=='SAY'",
+      "timeout": 6
+    },
+    {
+      "op": "click_frame",
+      "name": "ChatConfigChatSettingsLeftCheckBox1ColorSwatch",
+      "label": "open-stock-chat-swatch"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ColorPickerFrame:IsVisible() and not OpacitySliderFrame:IsVisible()",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "QABanner.chatCancel=assert(ColorPickerFrame.cancelFunc)\nassert(QABanner.near(QABanner.chatBefore,ColorPicker_GetPreviousValues()))"
+    },
+    {
+      "op": "click_frame",
+      "name": "ColorPickerFrame",
+      "label": "choose-chat-color",
+      "xFraction": 0.35081967213114756,
+      "yFraction": 0.715
+    },
+    {
+      "op": "click_frame",
+      "name": "ColorPickerOkayButton",
+      "label": "commit-chat-color"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not ColorPickerFrame:IsVisible() and ChatConfigFrame:IsVisible()",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "QABanner.chatCommitted=QABanner.chatRgb()\nassert(not QABanner.near(QABanner.chatBefore,unpack(QABanner.chatCommitted)))\nassert(ColorPickerFrame.cancelFunc==QABanner.chatCancel)\nHideUIPanel(ChatConfigFrame)\nShowUIPanel(PVPBannerFrame)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PVPBannerFrame:IsVisible() and PVPBannerFrameCustomization1RightButton:IsVisible()",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "QABanner.seed()"
+    },
+    {
+      "op": "click_frame",
+      "name": "PVPBannerFrameCustomization1RightButton",
+      "label": "change-emblem-after-chat"
+    },
+    {
+      "op": "lua",
+      "code": "QABanner.newIcon=QABanner.icon%MAX_TEAM_EMBLEMS+1\nassert(QABanner.emblem.id==QABanner.newIcon and QABanner.near(QABanner.original,QABanner.emblem:GetVertexColor()))"
+    },
+    {
+      "op": "click_frame",
+      "name": "PVPColorPickerButton1",
+      "label": "open-emblem-after-chat"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ColorPickerFrame:IsVisible() and not OpacitySliderFrame:IsVisible()",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "QABanner.hasIndependentRollback=ColorPickerFrame.cancelFunc~=QABanner.chatCancel"
+    },
+    {
+      "op": "click_frame",
+      "name": "ColorPickerFrame",
+      "label": "pick-blue-after-chat",
+      "xFraction": 0.35081967213114756,
+      "yFraction": 0.245
+    },
+    {
+      "op": "lua",
+      "code": "local r,g,b=ColorPickerFrame:GetColorRGB()\nassert(b>0.65 and r<0.24 and g<0.24 and QABanner.near({r,g,b,.75},QABanner.emblem:GetVertexColor()))"
+    },
+    {
+      "op": "capture",
+      "name": "03-blue-emblem-after-chat"
+    },
+    {
+      "op": "click_frame",
+      "name": "ColorPickerCancelButton",
+      "label": "cancel-emblem-after-chat"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not ColorPickerFrame:IsVisible() and PVPBannerFrame:IsVisible()",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "QABanner.emblemRestored=QABanner.near(QABanner.original,QABanner.emblem:GetVertexColor())\nQABanner.chatUntouched=QABanner.near(QABanner.chatCommitted,unpack(QABanner.chatRgb()))\nprint('QA_BANNER_CROSS_PICKER_ROLLBACK',QABanner.hasIndependentRollback,QABanner.emblemRestored,QABanner.chatUntouched)\nassert(QABanner.sameOtherChannels() and QABanner.emblem.id==QABanner.newIcon)"
+    },
+    {
+      "op": "capture",
+      "name": "04-emblem-after-cross-picker-cancel"
+    },
+    {
+      "op": "click_frame",
+      "name": "PVPColorPickerButton1",
+      "label": "reopen-emblem-for-confirmation"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ColorPickerFrame:IsVisible() and not OpacitySliderFrame:IsVisible()",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "QABanner.reopenedOriginal=QABanner.near({unpack(QABanner.original,1,3)},ColorPickerFrame:GetColorRGB())"
+    },
+    {
+      "op": "click_frame",
+      "name": "ColorPickerFrame",
+      "label": "pick-emblem-green-to-keep",
+      "xFraction": 0.35081967213114756,
+      "yFraction": 0.715
+    },
+    {
+      "op": "lua",
+      "code": "local r,g,b=ColorPickerFrame:GetColorRGB()\nassert(g>0.65 and r<0.24 and b<0.24)\nQABanner.emblemAccepted={r,g,b,.75}"
+    },
+    {
+      "op": "click_frame",
+      "name": "ColorPickerOkayButton",
+      "label": "confirm-emblem-color"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not ColorPickerFrame:IsVisible() and PVPBannerFrame:IsVisible()",
+      "timeout": 6
+    },
+    {
+      "op": "click_frame",
+      "name": "PVPBannerFrameCustomization1RightButton",
+      "label": "change-emblem-again"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QABanner.near(QABanner.emblemAccepted,QABanner.emblem:GetVertexColor()) and QABanner.sameOtherChannels())\nassert(QABanner.emblem.id==QABanner.newIcon%MAX_TEAM_EMBLEMS+1)"
+    },
+    {
+      "op": "capture",
+      "name": "05-emblem-confirmed"
+    },
+    {
+      "op": "lua",
+      "code": "ChangeChatColor('SAY',unpack(QABanner.chatSaved))\nHideUIPanel(PVPBannerFrame)\nassert(QABanner.freshRestored,'First Cancel did not restore the emblem')\nassert(QABanner.hasIndependentRollback and QABanner.emblemRestored,'The emblem reused the chat picker rollback')\nassert(QABanner.chatUntouched,'Cancel on the emblem changed the committed Say color')\nassert(QABanner.reopenedOriginal,'Reopening the emblem did not recover its restored color')\nprint('QA_BANNER_PALETTE_CANCEL_OK')"
+    }
+  ]
+}

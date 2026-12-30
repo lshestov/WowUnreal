@@ -1,4 +1,5 @@
 #include "WowUiTestPeer.h"
+#include "WowQaPlayerFixtures.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
@@ -15,7 +16,8 @@ TSharedPtr<FJsonObject> ReadPeerJson(const FString& Path)
     return Json;
 }
 }
-bool FWowUiTestPeer::Start(const FString& Fixture,uint64 MainGuid,bool CleanupOnly)
+bool FWowUiTestPeer::Start(const FString& Fixture, uint64 MainGuid, bool CleanupOnly, uint64 ExpectedFounderGuid,
+    uint32 ArenaFounderSize)
 {
     if(Client.IsValid() || FPaths::GetCleanFilename(Fixture)!=TEXT("wowunreal-ui-peer-fixture.json")) return false;
     const auto Config=ReadPeerJson(Fixture); FString Account,Password;
@@ -23,6 +25,31 @@ bool FWowUiTestPeer::Start(const FString& Fixture,uint64 MainGuid,bool CleanupOn
     if(!Account.StartsWith(TEXT("QA_UI_")) || !Character.StartsWith(TEXT("Uiq")) || Character.Len()>12 || Token.Len()!=32 || uint64(Config->GetNumberField(TEXT("masterGuid")))!=MainGuid) return false;
     for(TCHAR C:Token) if(!FChar::IsHexDigit(C)) return false;
     for(TCHAR C:Character) if(!FChar::IsAlpha(C)) return false;
+    bool bPreserveGuildFounder = false, bPreserveArenaFounder = false;
+    if ((Config->HasField(TEXT("qaPreserveGuildFounder")) &&
+            !Config->TryGetBoolField(TEXT("qaPreserveGuildFounder"), bPreserveGuildFounder)) ||
+        (Config->HasField(TEXT("qaPreserveArenaFounder")) &&
+            !Config->TryGetBoolField(TEXT("qaPreserveArenaFounder"), bPreserveArenaFounder))) return false;
+    const bool bPreserveFounder = bPreserveGuildFounder || bPreserveArenaFounder;
+    if ((bPreserveGuildFounder && bPreserveArenaFounder) || bPreserveFounder != (ExpectedFounderGuid != 0) ||
+        bPreserveArenaFounder != (ArenaFounderSize != 0) ||
+        (bPreserveArenaFounder && WowQaPlayerFixtures::ArenaFounderSlot(ArenaFounderSize) == INDEX_NONE)) return false;
+    if (bPreserveFounder)
+    {
+#if UE_BUILD_SHIPPING
+        return false;
+#else
+        double Guid = 0;
+        if (CleanupOnly || ExpectedFounderGuid == MainGuid || Account.Len() != 14 ||
+            !WowQaPlayerFixtures::IsQaCharacterName(Character) ||
+            !Config->HasTypedField<EJson::Number>(TEXT("guid")) || !Config->TryGetNumberField(TEXT("guid"), Guid) ||
+            !WowQaPlayerFixtures::IsPlayerGuid(Guid) || uint64(Guid) != ExpectedFounderGuid) return false;
+        for (int32 Index = 6; Index < Account.Len(); ++Index)
+            if (!FChar::IsHexDigit(Account[Index])) return false;
+#endif
+    }
+    FounderGuid = ExpectedFounderGuid;
+    FounderArenaSize = ArenaFounderSize;
     Path=Fixture; MasterGuid=MainGuid; Cleanup=CleanupOnly;
     Client.Reset(NewObject<UWowConnectionManager>());
     Client->PacketHandler.OnTeleportRequest.AddLambda([this](uint64 Guid,uint32 Order,uint32 Time,FVector Position,float Orientation)
@@ -57,6 +84,13 @@ void FWowUiTestPeer::Stop()
     if(Stopping || Finished) return;
     Stopping=true; StopAt=FPlatformTime::Seconds();
     if(!Client.IsValid()) { Finished=true; return; }
+    if (FounderGuid)
+    {
+        // Only the Python lifecycle may delete founders after checking disband.
+        if (Client->GetState() == EWowSessionState::WorldInGame) Client->RequestLogout();
+        else { Client->Disconnect(); Finished = true; Status(TEXT("preserved")); }
+        return;
+    }
     if(auto* Player=Client->PacketHandler.EntityManager.GetLocalPlayer()) Client->SendMovement(WowOpcode::MSG_MOVE_STOP,Player->Movement.Position,Player->Movement.Orientation,0);
     Walking=false;
     Client->SendCancelTrade();
@@ -82,6 +116,13 @@ void FWowUiTestPeer::Tick()
     if(Stopping && Now-StopAt>65) { Client->Disconnect(); Finished=true; Failure=TEXT("QA peer cleanup timed out"); Status(TEXT("cleanup_failed")); return; }
     if(State==EWowSessionState::Error || State==EWowSessionState::Disconnected)
     {
+        if (Stopping && FounderGuid)
+        {
+            Finished = true;
+            if (Failure.IsEmpty()) Failure = TEXT("QA founder disconnected before logout was confirmed");
+            Status(TEXT("cleanup_failed"));
+            return;
+        }
         if(Stopping && !CharacterGuid) {Finished=true; Status(TEXT("deleted")); return;}
         if(!Stopping) Fail(TEXT("QA peer connection failed")); return;
     }
@@ -95,7 +136,17 @@ void FWowUiTestPeer::Tick()
     if(State==EWowSessionState::WorldHaveCharList)
     {
         const auto Characters=Client->GetCachedCharacters();
-        if (Stopping && KeepCharacterOnLogout)
+        if (FounderGuid && (Characters.Num() != 1 || Characters[0].Name != Character ||
+            uint64(Characters[0].Guid) != FounderGuid ||
+            (!Stopping && (Characters[0].GuildId || (FounderArenaSize && Characters[0].Level != 80)))))
+        {
+            if (Failure.IsEmpty()) Failure = TEXT("QA founder character identity or starting state changed");
+            Client->Disconnect();
+            Finished = true;
+            Status(TEXT("cleanup_failed"));
+            return;
+        }
+        if (Stopping && (KeepCharacterOnLogout || FounderGuid))
         {
             if (Characters.Num() != 1 || Characters[0].Name != Character || uint64(Characters[0].Guid) != CharacterGuid)
             {
@@ -155,6 +206,19 @@ void FWowUiTestPeer::Tick()
 bool FWowUiTestPeer::Command(const FString& Action,int32 Slot,uint32 Value)
 {
     if(!Ready()) return false;
+    if (FounderGuid)
+    {
+        const bool bSign = Action == TEXT("petition_sign");
+        const uint32 ExpectedValue = bSign ? FounderArenaSize : 0;
+        if (Slot != 0 || Value != ExpectedValue || (!bSign && Action != TEXT("petition_wait_signed"))) return false;
+        if (bSign && FounderArenaSize)
+        {
+            using namespace WowQaPlayerFixtures;
+            const auto* Player = Client->PacketHandler.EntityManager.GetLocalPlayer();
+            const int32 TeamField = UnitField::END + ArenaTeamFieldOffset(ArenaFounderSlot(FounderArenaSize));
+            if (!Player || Player->Guid != FounderGuid || Player->GetField(TeamField)) return false;
+        }
+    }
     if (Action == TEXT("petition_decline") || Action == TEXT("petition_sign"))
     {
         auto& Packets = Client->PacketHandler;
@@ -162,6 +226,8 @@ bool FWowUiTestPeer::Command(const FString& Action,int32 Slot,uint32 Value)
         if (!Charter.IsReady() || !Charter.bOffer || Charter.bSignPending ||
             !Charter.Guid || !Charter.PetitionId || Charter.OwnerGuid != MasterGuid ||
             Charter.SenderGuid != MasterGuid || Charter.TeamSize != Value ||
+            (FounderGuid && Charter.RequiredSignatures !=
+                (FounderArenaSize ? FounderArenaSize - 1 : uint32(WowQaPlayerFixtures::GuildSignerCount))) ||
             Charter.Signatures.Contains(CharacterGuid))
         {
             return false;

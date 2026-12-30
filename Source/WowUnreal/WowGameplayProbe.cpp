@@ -1,6 +1,7 @@
 #include "WowGameplayController.h"
 #include "WowConnectionManager.h"
 #include "WowUiTestPeer.h"
+#include "WowQaPlayerFixtures.h"
 #include "WowGameUI.h"
 #include "WowUIManager.h"
 #include "WowKeyBindings.h"
@@ -797,7 +798,15 @@ struct FWowGameplayProbe
     TWeakPtr<SWidget> PressedDialogButton;
     uint64 DialogPressFrame=0;
     TWeakPtr<SWidget> ExpectedDialogHover;
-    TUniquePtr<FWowUiTestPeer> Peers[4];
+    TUniquePtr<FWowUiTestPeer> Peers[WowQaPlayerFixtures::MaxPeerCount];
+    int32 PeerSlotLimit = WowQaPlayerFixtures::StandardPeerCount;
+#if !UE_BUILD_SHIPPING
+    TArray<uint64> FounderGuids;
+    TArray<FString> FounderFixtures;
+    FString FounderName;
+    uint64 FounderCharterGuid = 0;
+    uint32 FounderArenaSize = 0;
+#endif
     FWowUiTestPeer* Peer=nullptr;
     TSharedPtr<FJsonObject> FinalReport;
     int32 PeerExitCode=-1;
@@ -813,9 +822,286 @@ struct FWowGameplayProbe
         Steps=*Values; Output=Spec->GetStringField(TEXT("output"));
 #if !UE_BUILD_SHIPPING
         Spec->TryGetBoolField(TEXT("qaMeasureFirstControllable"), bMeasureFirstControllable);
+        if (!ReadFounderScenario())
+        {
+            Failure=TEXT("Invalid isolated charter founder QA fixture");
+            return;
+        }
 #endif
         if (Output.IsEmpty() || !IFileManager::Get().MakeDirectory(*Output,true)) Failure=TEXT("Invalid output directory");
     }
+#if !UE_BUILD_SHIPPING
+    bool ReadFounderScenario()
+    {
+        using namespace WowQaPlayerFixtures;
+        bool bGuildFounders = false, bArenaFounders = false;
+        if ((Spec->HasField(TEXT("qaGuildFounders")) && !Spec->TryGetBoolField(TEXT("qaGuildFounders"), bGuildFounders)) ||
+            (Spec->HasField(TEXT("qaArenaFounders")) && !Spec->TryGetBoolField(TEXT("qaArenaFounders"), bArenaFounders)))
+            return false;
+        if (!bGuildFounders && !bArenaFounders) return true;
+        if (bGuildFounders && bArenaFounders) return false;
+        if (bArenaFounders && !ReadArenaFounderTeamSize(*Spec, FounderArenaSize)) return false;
+        const int32 Signers = bArenaFounders ? int32(FounderArenaSize) - 1 : GuildSignerCount;
+        bool bGuild = false, bPeer = false, bArena = false;
+        Spec->TryGetBoolField(TEXT("qaGuild"), bGuild);
+        Spec->TryGetBoolField(TEXT("qaArena"), bArena);
+        double ExtraCount = 0;
+        const TArray<TSharedPtr<FJsonValue>>* Extra = nullptr;
+        FString First;
+        if (bGuild != bGuildFounders || bArena != bArenaFounders ||
+            !Spec->TryGetBoolField(TEXT("qaPeer"), bPeer) || !bPeer ||
+            !Spec->TryGetNumberField(TEXT("qaExtraPeers"), ExtraCount) || ExtraCount != Signers - 1 ||
+            !Spec->TryGetStringField(bArenaFounders ? TEXT("qaArenaName") : TEXT("qaGuildName"), FounderName) ||
+            (bArenaFounders ? !IsArenaFixtureName(FounderName) : !IsGuildFixtureName(FounderName)) ||
+            !ReadPlayerGuids(*Spec, bArenaFounders ? TEXT("qaArenaFounderGuids") : TEXT("qaGuildFounderGuids"),
+                Signers, Signers, FounderGuids) || !Spec->TryGetStringField(TEXT("peerFixture"), First) ||
+            !Spec->TryGetArrayField(TEXT("extraPeerFixtures"), Extra) || Extra->Num() != Signers - 1)
+            return false;
+        if (!AddFounderFixture(First)) return false;
+        for (const auto& Value : *Extra)
+        {
+            FString Fixture;
+            if (!Value || !Value->TryGetString(Fixture) || !AddFounderFixture(Fixture)) return false;
+        }
+        PeerSlotLimit = Signers;
+        return true;
+    }
+
+    bool AddFounderFixture(const FString& Fixture)
+    {
+        if (FPaths::IsRelative(Fixture) || FPaths::GetCleanFilename(Fixture) != TEXT("wowunreal-ui-peer-fixture.json"))
+            return false;
+        FString Path = FPaths::ConvertRelativePathToFull(Fixture);
+        FPaths::NormalizeFilename(Path);
+        if (!FPaths::CollapseRelativeDirectories(Path) ||
+            FounderFixtures.ContainsByPredicate([&Path](const FString& Other)
+            {
+                return Other.Equals(Path, ESearchCase::IgnoreCase);
+            })) return false;
+        FounderFixtures.Add(MoveTemp(Path));
+        return true;
+    }
+
+    bool StartFounderPeers(AWowGameplayController& C, UWowConnectionManager& Connection)
+    {
+        const uint64 MainGuid = Connection.PacketHandler.EntityManager.LocalPlayerGuid;
+        if (!MainGuid || FounderGuids.Contains(MainGuid))
+        {
+            Failure = TEXT("The charter owner must use a separate QA character");
+            return false;
+        }
+        if (!bInvoked)
+        {
+            bInvoked = true;
+            for (int32 I = 0; I < FounderGuids.Num(); ++I)
+            {
+                if (Peers[I])
+                {
+                    Failure = TEXT("Charter founder accounts can only be started once per session");
+                    return false;
+                }
+                Peers[I] = MakeUnique<FWowUiTestPeer>();
+                if (!Peers[I]->Start(FounderFixtures[I], MainGuid, false, FounderGuids[I], FounderArenaSize))
+                {
+                    Failure = TEXT("Invalid prepared QA charter founder");
+                    return false;
+                }
+            }
+        }
+        for (int32 I = 0; I < FounderGuids.Num(); ++I)
+            if (!Peers[I]->Ready()) return false;
+
+        FString Lua(TEXT("QAUiPeerGuids={}; QAUiPeerNames={};"));
+        for (int32 I = 0; I < FounderGuids.Num(); ++I)
+        {
+            const auto& Founder = Peers[I];
+            Connection.SendNameQuery(int64(Founder->Guid()));
+            Lua += FString::Printf(TEXT(" QAUiPeerGuids[%d]=%llu; QAUiPeerNames[%d]='%s';"),
+                I + 1, Founder->Guid(), I + 1, *Founder->Get()->GetCharacterName());
+        }
+        if (!C.UIManager->GetLuaVM()->ExecuteString(Lua))
+        {
+            Failure = TEXT("Could not publish the QA founder names");
+            return false;
+        }
+        return true;
+    }
+
+    bool StopFounderPeers()
+    {
+        bool Done = true;
+        for (int32 I = 0; I < FounderGuids.Num(); ++I)
+        {
+            const auto& Founder = Peers[I];
+            if (!Founder || Founder->Guid() != FounderGuids[I])
+            {
+                Failure = TEXT("Cannot log out a missing or unexpected QA founder");
+                return false;
+            }
+            Founder->Stop();
+            Done &= Founder->Complete();
+        }
+        return Done;
+    }
+
+    bool CheckFounderSignatures(const FWowPacketHandler& Handler, const FJsonObject& Step)
+    {
+        double Count = 0;
+        if (!Step.HasTypedField<EJson::Number>(TEXT("count")) || !Step.TryGetNumberField(TEXT("count"), Count) ||
+            Count < 0 || Count > FounderGuids.Num() || FMath::FloorToDouble(Count) != Count)
+        {
+            Failure = TEXT("Invalid QA signature count");
+            return false;
+        }
+        const auto& Charter = Handler.Petition.Charter;
+        if (!Charter.IsReady() || Charter.Signatures.Num() < Count) return false;
+        if (Charter.bOffer || Charter.TeamSize != FounderArenaSize ||
+            Charter.RequiredSignatures != uint32(FounderGuids.Num()) ||
+            Charter.Signatures.Num() != Count || Charter.OwnerGuid != Handler.EntityManager.LocalPlayerGuid ||
+            Charter.Name != FounderName || FounderGuids.Contains(Charter.OwnerGuid) ||
+            (FounderCharterGuid && FounderCharterGuid != Charter.Guid))
+        {
+            Failure = TEXT("The charter does not match the owned QA petition");
+            return false;
+        }
+        for (int32 I = 0; I < int32(Count); ++I)
+        {
+            if (!Charter.Signatures.Contains(FounderGuids[I]))
+            {
+                Failure = TEXT("The charter contains a different signer set");
+                return false;
+            }
+        }
+        FounderCharterGuid = Charter.Guid;
+        UE_LOG(LogTemp, Log, TEXT("%s signatures %llu %u %llu %d"),
+            FounderArenaSize ? TEXT("QA_ARENA_FOUNDERS") : TEXT("QA_GUILD_FOUNDERS"),
+            Charter.Guid, Charter.PetitionId, Charter.OwnerGuid, Charter.Signatures.Num());
+        return true;
+    }
+
+    bool CheckFounderTurnIn(const FWowPacketHandler& Handler, const FJsonObject& Step)
+    {
+        double Code = -1;
+        if (!FounderCharterGuid || !Step.HasTypedField<EJson::Number>(TEXT("code")) ||
+            !Step.TryGetNumberField(TEXT("code"), Code) || (Code != 0 && Code != 4))
+        {
+            Failure = TEXT("Turn-in requires a checked charter and expected server result");
+            return false;
+        }
+        if (!Handler.Petition.TurnInResultRevision) return false;
+        const auto& Result = Handler.Petition.TurnInResult;
+        if (Result.Guid != FounderCharterGuid || Result.Code != uint32(Code))
+        {
+            Failure = TEXT("The server returned a different charter turn-in result");
+            return false;
+        }
+        UE_LOG(LogTemp, Log, TEXT("%s turn_in %llu %u"),
+            FounderArenaSize ? TEXT("QA_ARENA_FOUNDERS") : TEXT("QA_GUILD_FOUNDERS"), Result.Guid, Result.Code);
+        return true;
+    }
+
+    bool CheckGuildFounderRoster(const FWowPacketHandler& Handler)
+    {
+        const auto* Player = Handler.EntityManager.GetLocalPlayer();
+        const uint32 GuildId = Player ? Player->GetField(PlayerField::GUILD_ID) : 0;
+        const auto* Guild = Handler.Guilds.Find(GuildId);
+        if (!Player || !Guild || Handler.GuildRoster.IsEmpty()) return false;
+        if (Guild->Name != FounderName || FounderGuids.Contains(Player->Guid) ||
+            Player->GetField(PlayerField::GUILD_RANK) != 0 ||
+            Handler.GuildRoster.Num() != WowQaPlayerFixtures::GuildFounderCount)
+        {
+            Failure = TEXT("Guild registration did not return the exact ten-member roster");
+            return false;
+        }
+        TSet<uint64> Seen;
+        for (const auto& Member : Handler.GuildRoster)
+        {
+            const bool bOwner = Member.Guid == Player->Guid;
+            if (Seen.Contains(Member.Guid) || (!bOwner && !FounderGuids.Contains(Member.Guid)) ||
+                !WowQaPlayerFixtures::IsQaCharacterName(Member.Name) ||
+                (Member.RankId == 0) != bOwner || ((Member.Status & 1u) != 0) != bOwner)
+            {
+                Failure = TEXT("The guild roster contains a different member, leader or online state");
+                return false;
+            }
+            Seen.Add(Member.Guid);
+        }
+        UE_LOG(LogTemp, Log, TEXT("QA_GUILD_FOUNDERS roster %u %llu %d"),
+            GuildId, Player->Guid, Handler.GuildRoster.Num());
+        for (const auto& Member : Handler.GuildRoster)
+        {
+            UE_LOG(LogTemp, Log, TEXT("QA_GUILD_FOUNDERS roster_member %u %llu %u %d"),
+                GuildId, Member.Guid, uint32(Member.RankId), int32((Member.Status & 1u) != 0));
+        }
+        return true;
+    }
+
+    bool CheckArenaFounderRoster(const FWowPacketHandler& Handler)
+    {
+        using namespace WowQaPlayerFixtures;
+        const auto* Player = Handler.EntityManager.GetLocalPlayer();
+        if (!Player) return false;
+        const int32 Field = UnitField::END + ArenaTeamFieldOffset(ArenaFounderSlot(FounderArenaSize));
+        const uint32 ArenaId = Player->GetField(Field);
+        if (!ArenaId) return false;
+        const auto* Identity = Handler.ArenaIdentities.Find(ArenaId);
+        const auto* Team = Handler.Pvp.ArenaTeams.Find(ArenaId);
+        if (!Identity || !Team || Team->Members.IsEmpty()) return false;
+        if (Identity->Name != FounderName || FounderGuids.Contains(Player->Guid) || Player->GetField(Field + 2) != 0 ||
+            Player->GetField(Field + 1) != FounderArenaSize || Identity->Size != FounderArenaSize ||
+            Team->Size != FounderArenaSize || Team->Members.Num() != FounderGuids.Num() + 1)
+        {
+            Failure = TEXT("Arena registration did not return the exact designated team");
+            return false;
+        }
+        TSet<uint64> Seen;
+        for (const auto& Member : Team->Members)
+        {
+            const bool bCaptain = Member.Guid == Player->Guid;
+            if (Seen.Contains(Member.Guid) || (!bCaptain && !FounderGuids.Contains(Member.Guid)) ||
+                !IsQaCharacterName(Member.Name) || (Member.Rank == 0) != bCaptain || Member.Online != bCaptain)
+            {
+                Failure = TEXT("The arena roster contains a different member, captain or online state");
+                return false;
+            }
+            Seen.Add(Member.Guid);
+        }
+        UE_LOG(LogTemp, Log, TEXT("QA_ARENA_FOUNDERS roster %u %llu %d"), ArenaId, Player->Guid, Team->Members.Num());
+        for (const auto& Member : Team->Members)
+        {
+            UE_LOG(LogTemp, Log, TEXT("QA_ARENA_FOUNDERS roster_member %u %llu %u %d"),
+                ArenaId, Member.Guid, Member.Rank, int32(Member.Online));
+        }
+        return true;
+    }
+
+    bool HandleFounderStep(const FString& Op, const FJsonObject& Step, AWowGameplayController& C,
+        UWowConnectionManager& Connection)
+    {
+        if (FounderGuids.IsEmpty())
+        {
+            Failure = TEXT("Founder operations require an isolated charter fixture");
+            return false;
+        }
+        if (Op == TEXT("peer_start_all")) return StartFounderPeers(C, Connection);
+        if (Op == TEXT("peer_disconnect_all")) return StopFounderPeers();
+        if (FounderArenaSize)
+        {
+            if (Op == TEXT("peer_arena_founders_signatures")) return CheckFounderSignatures(Connection.PacketHandler, Step);
+            if (Op == TEXT("peer_arena_founders_turn_in")) return CheckFounderTurnIn(Connection.PacketHandler, Step);
+            if (Op == TEXT("peer_arena_founders_roster")) return CheckArenaFounderRoster(Connection.PacketHandler);
+        }
+        else
+        {
+            if (Op == TEXT("peer_guild_founders_signatures")) return CheckFounderSignatures(Connection.PacketHandler, Step);
+            if (Op == TEXT("peer_guild_founders_turn_in")) return CheckFounderTurnIn(Connection.PacketHandler, Step);
+            if (Op == TEXT("peer_guild_founders_roster")) return CheckGuildFounderRoster(Connection.PacketHandler);
+        }
+        Failure = TEXT("Unexpected isolated charter founder operation");
+        return false;
+    }
+#endif
+
     ~FWowGameplayProbe()
     {
 #if !UE_BUILD_SHIPPING
@@ -1033,6 +1319,114 @@ struct FWowGameplayProbe
         else if (Phase == TEXT("energy_spend")) SendPower(Wolf, 3, 0);
         else if (Phase == TEXT("destroy_focus")) DestroyPet(Wolf);
         else return TEXT("Unknown offline pet power phase");
+        return {};
+    }
+
+    FString RunOfflineLoggingStep(AWowGameplayController& C, FWowPacketHandler& Handler, const FJsonObject& Step)
+    {
+        double Marker = 0;
+        if (Handler.EntityManager.LocalPlayerGuid != 1 || !Step.TryGetNumberField(TEXT("marker"), Marker)
+            || !FMath::IsFinite(Marker) || Marker < 1 || Marker > 7 || FMath::FloorToDouble(Marker) != Marker)
+            return TEXT("Player logging replay expects the local fixture and marker 1–7");
+        const int32 Number = static_cast<int32>(Marker);
+        auto& Events = *C.UIManager->GetEventSystem();
+        const FString Text = FString::Printf(TEXT("QA_API26_%d |cff00cc11sample|r r\u00e9sum\u00e9"), Number);
+        if (Number != 3)
+            Events.FireChatMessage(1, 7, 2, TEXT("LogFixture"), Text, FString());
+        if (Number == 3)
+        {
+            Events.FireEvent(TEXT("CHAT_MSG_ADDON"), {TEXT("QA_API26_EXCLUDED_ADDON"), TEXT("payload")});
+            Events.FireChatMessage(7, MAX_uint32, 2, TEXT("LogFixture"), TEXT("QA_API26_EXCLUDED_LANGUAGE"), FString());
+            Events.FireChatMessage(25, 0, 0, FString(), TEXT("QA_API26_EXCLUDED_IGNORED"), FString());
+            Events.FireChatMessage(46, 0, 0, FString(), TEXT("QA_API26_EXCLUDED_RESTRICTION"), FString());
+            Events.FireChatMessage(254, 0, 0, FString(), TEXT("QA_API26_EXCLUDED_UNKNOWN"), FString());
+            const auto ReplayChat = [&](const FString& Body, TOptional<uint8> Extra)
+            {
+                const FTCHARToUTF8 Message(*Body);
+                TArray<uint8> Chat{1, 7,0,0,0, 2,26,0,0,0,0,0,0, 0,0,0,0, 1,0,0,0,0,0,0,0};
+                const uint32 Length = Message.Length() + (Extra.IsSet() ? 2 : 1);
+                Chat.Append(reinterpret_cast<const uint8*>(&Length), sizeof(Length));
+                Chat.Append(reinterpret_cast<const uint8*>(Message.Get()), Message.Length());
+                if (Extra.IsSet()) Chat.Add(Extra.GetValue());
+                Chat.AddZeroed(2); // Terminator and chat flags.
+                Handler.HandlePacket(WowOpcode::SMSG_MESSAGECHAT, Chat);
+            };
+            Handler.PlayerNameCache.Add(0x1a02, TEXT("LogFixture"));
+            ReplayChat(Text, {});
+            ReplayChat(TEXT("QA_API26_EXCLUDED_WIRE"), uint8(0)); // Embedded terminator.
+            ReplayChat(TEXT("QA_API26_EXCLUDED_WIRE"), uint8(255)); // Invalid UTF-8.
+        }
+
+        // Fixed-size build-12340 SMSG_ENVIRONMENTAL_DAMAGE_LOG. It delivers a combat event without changing health.
+        TArray<uint8> Packet{1,0,0,0,0,0,0,0,2}; // Local GUID, FALLING.
+        const uint32 Damage = 26000 + Number;
+        Packet.Append(reinterpret_cast<const uint8*>(&Damage), sizeof(Damage));
+        Packet.AddZeroed(8); // No mitigation.
+        const uint64 Before = Handler.CombatHistory.End();
+        Handler.HandlePacket(WowOpcode::SMSG_ENVIRONMENTAL_DAMAGE_LOG, Packet);
+        if (Handler.CombatHistory.End() != Before + 1)
+            return TEXT("Player logging replay did not publish the environmental combat entry");
+        return {};
+    }
+
+    FString RunOfflineCombatFileStep(FWowPacketHandler& Handler)
+    {
+        constexpr uint8 Slot = 63;
+        constexpr uint32 Fortitude = 1243;
+        constexpr uint32 Dispel = 527;
+        constexpr uint32 SwingAmount = 26131;
+        constexpr uint32 LavaAmount = 26132;
+        auto* Player = Handler.EntityManager.GetLocalPlayer();
+        if (!Player || Player->Guid != 1 || !Player->Auras.IsValidIndex(Slot) || Player->Auras[Slot].bActive)
+            return TEXT("Combat log format replay requires the isolated player and a free aura slot");
+
+        const auto Append = [](TArray<uint8>& Packet, auto Value)
+        { Packet.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value)); };
+        const auto Replay = [&Handler](uint16 Opcode, const TArray<uint8>& Packet, const TCHAR* Event)
+        {
+            const uint64 Before = Handler.CombatHistory.End();
+            Handler.HandlePacket(Opcode, Packet);
+            const auto* Entry = Handler.CombatHistory.Find(Before);
+            return Handler.CombatHistory.End() == Before + 1 && Entry && Entry->Event == Event;
+        };
+
+        Handler.PlayerNameCache.Add(0x1a04, TEXT("QACombat, \"Source\\Name\""));
+        TArray<uint8> Swing;
+        Append(Swing, uint32(0x200)); // Critical hit with no mitigation.
+        Swing.Append({3,4,26, 1,1}); // Packed attacker and victim GUIDs.
+        Append(Swing, SwingAmount);
+        Append(Swing, uint32(0)); // Overkill.
+        Swing.Add(1); // Sub-damage count.
+        Append(Swing, uint32(1)); // Physical school.
+        Append(Swing, float(SwingAmount));
+        Append(Swing, SwingAmount);
+        Swing.Add(1); // Wound feedback.
+        Swing.AddZeroed(8); // Reserved fields.
+        if (!Replay(WowOpcode::SMSG_ATTACKERSTATEUPDATE, Swing, TEXT("SWING_DAMAGE")))
+            return TEXT("Combat log format replay did not publish swing damage");
+
+        TArray<uint8> Aura{1,1,Slot};
+        Append(Aura, Fortitude);
+        Aura.Append({0x10,80,0, 3,4,26}); // Positive aura, level, charges, packed caster GUID.
+        if (!Replay(WowOpcode::SMSG_AURA_UPDATE, Aura, TEXT("SPELL_AURA_APPLIED")))
+            return TEXT("Combat log format replay did not publish the applied aura");
+
+        TArray<uint8> DispelPacket{1,1, 3,4,26}; // Packed victim and dispeller GUIDs.
+        Append(DispelPacket, Dispel);
+        DispelPacket.Add(0);
+        Append(DispelPacket, uint32(1));
+        Append(DispelPacket, Fortitude);
+        DispelPacket.Add(0);
+        constexpr uint16 SpellDispelLog = 0x027B;
+        if (!Replay(SpellDispelLog, DispelPacket, TEXT("SPELL_DISPEL")))
+            return TEXT("Combat log format replay did not publish the dispel");
+
+        TArray<uint8> Lava{1,0,0,0,0,0,0,0,3}; // Local GUID, LAVA.
+        Append(Lava, LavaAmount);
+        Append(Lava, uint32(19)); // Resisted.
+        Append(Lava, uint32(37)); // Absorbed.
+        if (!Replay(WowOpcode::SMSG_ENVIRONMENTAL_DAMAGE_LOG, Lava, TEXT("ENVIRONMENTAL_DAMAGE")))
+            return TEXT("Combat log format replay did not publish the lava damage");
         return {};
     }
 
@@ -2651,7 +3045,7 @@ struct FWowGameplayProbe
         if (Index>=Steps.Num()) { Finish(C,true); return; }
         const auto Step=Steps[Index]->AsObject();
         double PeerIndex=0; Step->TryGetNumberField(TEXT("peer"),PeerIndex);
-        if(PeerIndex<0 || PeerIndex>=UE_ARRAY_COUNT(Peers) || FMath::FloorToDouble(PeerIndex)!=PeerIndex) {Failure=TEXT("Invalid QA peer index"); Finish(C,false); return;}
+        if(PeerIndex<0 || PeerIndex>=PeerSlotLimit || FMath::FloorToDouble(PeerIndex)!=PeerIndex) {Failure=TEXT("Invalid QA peer index"); Finish(C,false); return;}
         Peer=Peers[int32(PeerIndex)].Get();
         const FString Op=Step->GetStringField(TEXT("op"));
         double Timeout=60; Step->TryGetNumberField(TEXT("timeout"),Timeout);
@@ -2715,6 +3109,22 @@ struct FWowGameplayProbe
         // Keep peer dispatch separate: a single else-if chain exhausts MSVC's block nesting limit.
         if (Op.StartsWith(TEXT("peer_")))
         {
+#if !UE_BUILD_SHIPPING
+            if (Op == TEXT("peer_start_all") || Op == TEXT("peer_disconnect_all") ||
+                Op.StartsWith(TEXT("peer_guild_founders_")) || Op.StartsWith(TEXT("peer_arena_founders_")))
+            {
+                Done = HandleFounderStep(Op, *Step, C, *Connection);
+                if (!Failure.IsEmpty()) { Finish(C, false); return; }
+            }
+            else if (!FounderGuids.IsEmpty() && Op != TEXT("peer_wait_for_primary") &&
+                Op != TEXT("peer_target") && Op != TEXT("peer_command"))
+            {
+                Failure = TEXT("This peer operation is outside the isolated charter founder fixture");
+                Finish(C, false);
+                return;
+            }
+            else
+#endif
             if(Op==TEXT("peer_start") || Op==TEXT("peer_cleanup"))
             {
                 if(!Peer)
@@ -3232,6 +3642,13 @@ struct FWowGameplayProbe
             if (!Progress || Progress->Counter != static_cast<uint64>(Count) || Handler.Achievements.Revision == Revision)
             { Failure=TEXT("The criteria decoder did not advance the offline achievement"); Finish(C,false); return; }
             Done=true;
+        }
+        else if (Op == TEXT("offline_player_logging") || Op == TEXT("offline_combat_log_formats"))
+        {
+            Failure = Op == TEXT("offline_player_logging")
+                ? RunOfflineLoggingStep(C, Handler, *Step) : RunOfflineCombatFileStep(Handler);
+            if (!Failure.IsEmpty()) { Finish(C, false); return; }
+            Done = true;
         }
         else if (Op == TEXT("offline_calendar"))
         {
@@ -6166,7 +6583,13 @@ struct FWowGameplayProbe
                 }
                 Frames->RefreshLayout();
                 const FVector4 Rect = Frames->GetLayoutRect(Handle);
-                SlateClickPoint = FVector2D(Rect.X + Rect.Z / 2, Rect.Y + Rect.W / 2) * Frames->GetScreenScale();
+                double XFraction = 0.5;
+                double YFraction = 0.5;
+                Step->TryGetNumberField(TEXT("xFraction"), XFraction);
+                Step->TryGetNumberField(TEXT("yFraction"), YFraction);
+                SlateClickPoint = FVector2D(
+                    Rect.X + Rect.Z * FMath::Clamp(XFraction, 0.0, 1.0),
+                    Rect.Y + Rect.W * FMath::Clamp(YFraction, 0.0, 1.0)) * Frames->GetScreenScale();
                 C.GameplayProbePointer.Reset();
                 if (!RouteViewportClick(C, true, bRightClick))
                 {

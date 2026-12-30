@@ -1,0 +1,936 @@
+{
+  "description": "Register a 5v5 arena team, choose its three colors and inspect it after relog",
+  "qaClass": 8,
+  "qaLevel": 80,
+  "qaGm": false,
+  "qaPeer": true,
+  "peerClass": 1,
+  "peerLevel": 80,
+  "width": 1280,
+  "height": 900,
+  "peerOffset": 2,
+  "peerOffsetY": 1,
+  "qaPacketFrames": [
+    {
+      "name": "registrar-gossip-select",
+      "direction": "tx",
+      "opcode": "017C",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "charter-registrar",
+      "minBytes": 16,
+      "maxBytes": 16
+    },
+    {
+      "name": "real-charter-list",
+      "direction": "rx",
+      "opcode": "01BC",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 81,
+      "maxBytes": 81,
+      "phase": "charter-registrar"
+    },
+    {
+      "name": "charter-buy",
+      "direction": "tx",
+      "opcode": "01BD",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "charter-buy",
+      "minBytes": 99,
+      "maxBytes": 99
+    },
+    {
+      "name": "charter-item-push",
+      "direction": "rx",
+      "opcode": "0166",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "charter-buy"
+    },
+    {
+      "name": "owned-charter-signatures-request",
+      "direction": "tx",
+      "opcode": "01BE",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8,
+      "phase": "charter-open"
+    },
+    {
+      "name": "owned-empty-charter-signatures",
+      "direction": "rx",
+      "opcode": "01BF",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 21,
+      "maxBytes": 21,
+      "phase": "charter-open"
+    },
+    {
+      "name": "owned-charter-information",
+      "direction": "rx",
+      "opcode": "01C7",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "charter-open"
+    },
+    {
+      "name": "offer-then-peer-sign",
+      "direction": "tx",
+      "opcode": "01C3",
+      "minCount": 4,
+      "maxCount": 4,
+      "minBytes": 20,
+      "maxBytes": 20,
+      "phase": "charter-sign"
+    },
+    {
+      "name": "peer-sign",
+      "direction": "tx",
+      "opcode": "01C0",
+      "minCount": 4,
+      "maxCount": 4,
+      "minBytes": 9,
+      "maxBytes": 9,
+      "phase": "charter-sign"
+    },
+    {
+      "name": "owner-and-peer-sign-result",
+      "direction": "rx",
+      "opcode": "01C1",
+      "minCount": 8,
+      "maxCount": 8,
+      "minBytes": 20,
+      "maxBytes": 20,
+      "phase": "charter-sign"
+    },
+    {
+      "name": "charter-turn-in",
+      "direction": "tx",
+      "opcode": "01C4",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 28,
+      "maxBytes": 28,
+      "phase": "charter-turn-in"
+    },
+    {
+      "name": "charter-turn-in-result",
+      "direction": "rx",
+      "opcode": "01C5",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4,
+      "phase": "charter-turn-in"
+    },
+    {
+      "name": "no-gm-chat",
+      "direction": "tx",
+      "opcode": "0095",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "second-real-charter-list",
+      "direction": "rx",
+      "opcode": "01BC",
+      "phase": "charter-registrar-return",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 81,
+      "maxBytes": 81
+    },
+    {
+      "name": "peer-1-receives-real-offer",
+      "direction": "rx",
+      "opcode": "01BF",
+      "phase": "charter-sign",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 21,
+      "maxBytes": 21
+    },
+    {
+      "name": "peer-2-receives-real-offer",
+      "direction": "rx",
+      "opcode": "01BF",
+      "phase": "charter-sign",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 33,
+      "maxBytes": 33
+    },
+    {
+      "name": "peer-3-receives-real-offer",
+      "direction": "rx",
+      "opcode": "01BF",
+      "phase": "charter-sign",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 45,
+      "maxBytes": 45
+    },
+    {
+      "name": "peer-4-receives-real-offer",
+      "direction": "rx",
+      "opcode": "01BF",
+      "phase": "charter-sign",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 57,
+      "maxBytes": 57
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 85
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 30
+    },
+    {
+      "op": "assert_map",
+      "timeout": 5,
+      "id": 530
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "QAArena = {name='${QA_ARENA_NAME}', size=5, slot=3, entry=23562, signed=0}\nfunction QAArena.Rgb(r,g,b)\n    return math.floor(r*255+0.5)*65536+math.floor(g*255+0.5)*256+math.floor(b*255+0.5)\nend\nfunction QAArena.Team()\n    local info={GetArenaTeam(QAArena.slot)}\n    if info[1]~=QAArena.name or info[2]~=QAArena.size or not IsArenaTeamCaptain(QAArena.slot) then return end\n    return QAArena.Rgb(info[12],info[13],info[14]),info[15],QAArena.Rgb(info[16],info[17],info[18]),\n           info[19],QAArena.Rgb(info[20],info[21],info[22])\nend\nfunction QAArena.BannerProof(label)\n    local bg,icon,fg,border,edge=QAArena.Team()\n    assert(bg and icon and fg and border and edge)\n    print(('QA_ARENA_PALETTE %s %d %d %d %d %d'):format(label,bg,icon,fg,border,edge))\nend"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "QACharterKind='arena'; QACharterName=QAArena.name; QACharterEntry=QAArena.entry; QACharterMin=4\nassert(UnitName('player'):match('^Uiq[a-z]+$') and UnitLevel('player')==80 and not UnitAffectingCombat('player'))\nassert(not IsInGuild() and not IsInArenaTeam() and GetItemCount(QACharterEntry)==0 and GetMoney()==3000000)\nassert(GetCurrentArenaSeason()>0, 'The stock PvP panel displays team banners only during an active arena season')\nlocal expected={${QA_ARENA_SIGNERS}}\nlocal system=CreateFrame('Frame')\nsystem:RegisterEvent('CHAT_MSG_SYSTEM')\nsystem:SetScript('OnEvent',function(_,_,msg)\n    for _,player in ipairs(expected) do\n        if msg==format(ERR_PETITION_SIGNED_S,player) then QAArena.signed=QAArena.signed+1 end\n    end\nend)\nQAArena.signerNames=expected\nfunction QACharterSlot()\n    for slot=1,GetContainerNumSlots(0) do\n        if GetContainerItemID(0,slot)==QACharterEntry then return slot end\n    end\nend\nfunction QACharterBagButton()\n    local slot=QACharterSlot()\n    if not slot then return end\n    for i=1,NUM_CONTAINER_FRAMES do\n        local bag=_G['ContainerFrame'..i]\n        if bag and bag:IsVisible() and bag:GetID()==0 then\n            return bag:GetName()..'Item'..(bag.size+1-slot)\n        end\n    end\nend\nfunction QACharterOpen(expected)\n    if not (PetitionFrame and PetitionFrame:IsVisible()) then return false end\n    local kind,title,_,cap,owner,owned,required=GetPetitionInfo()\n    return kind==QACharterKind and title==QACharterName and cap>=QACharterMin and owner==UnitName('player')\n        and owned and required==QACharterMin and GetNumPetitionNames()==expected\n        and PetitionFrameMasterName:GetText()==owner and PetitionFrameRequestButton:IsVisible()\n        and not PetitionFrameSignButton:IsVisible()\nend"
+    },
+    {
+      "op": "select_entry",
+      "entry": 18897,
+      "timeout": 10
+    },
+    {
+      "op": "frame_camera_target",
+      "distance": 265,
+      "timeout": 4
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE charter-registrar')",
+      "timeout": 5
+    },
+    {
+      "op": "interact",
+      "timeout": 3
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 7
+    },
+    {
+      "op": "dialog_button",
+      "text": "How do I form an arena team?",
+      "label": "charter-registrar",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ArenaRegistrarFrame and ArenaRegistrarFrame:IsVisible()",
+      "timeout": 5
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetNumPetitionItems()==3 and GetPetitionItemInfo(1) and GetPetitionItemInfo(2) and GetPetitionItemInfo(3)",
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "assert(select(3,GetPetitionItemInfo(1))==800000 and select(3,GetPetitionItemInfo(2))==1200000 and select(3,GetPetitionItemInfo(3))==2000000)",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "charter-arena-vendor",
+      "timeout": 3
+    },
+    {
+      "op": "click_frame",
+      "name": "ArenaRegistrarButton3",
+      "nativeMouse": true,
+      "label": "charter-buy-page",
+      "timeout": 2
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ArenaRegistrarPurchaseFrame:IsVisible() and ArenaRegistrarPurchaseFrame.id==3",
+      "timeout": 5
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "ArenaRegistrarFrameEditBox",
+      "nativeMouse": true,
+      "label": "focus-arena-name"
+    },
+    {
+      "op": "input_text",
+      "timeout": 5,
+      "text": "${QA_ARENA_NAME}"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "assert(ArenaRegistrarFrameEditBox:GetText()==QAArena.name); print('QA_MOVE charter-buy')"
+    },
+    {
+      "op": "click_frame",
+      "name": "ArenaRegistrarFramePurchaseButton",
+      "nativeMouse": true,
+      "label": "charter-buy-submit",
+      "timeout": 2
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(QACharterEntry)==1 and GetMoney()==1000000 and not ArenaRegistrarFrame:IsVisible()",
+      "timeout": 5
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "MainMenuBarBackpackButton",
+      "nativeMouse": true,
+      "label": "open-charter-backpack"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 5,
+      "condition": "IsBagOpen(0)"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "QACharterBag=assert(QACharterBagButton()); print('QA_MOVE charter-open')"
+    },
+    {
+      "op": "click_frame",
+      "nameFromGlobal": "QACharterBag",
+      "nativeMouse": true,
+      "button": "RightButton",
+      "label": "charter-open",
+      "timeout": 2
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QACharterOpen(0)",
+      "timeout": 5
+    },
+    {
+      "op": "peer_arena_founders_signatures",
+      "timeout": 5,
+      "count": 0
+    },
+    {
+      "op": "peer_start_all",
+      "timeout": 65
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "for i=1,4 do assert(QAUiPeerNames[i]==QAArena.signerNames[i] and QAUiPeerGuids[i]>0) end"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "print('QA_MOVE charter-sign')"
+    },
+    {
+      "op": "peer_target",
+      "timeout": 4,
+      "peer": 0
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "assert(UnitName('target')==QAArena.signerNames[1] and tonumber(UnitGUID('target'):sub(3),16)==QAUiPeerGuids[1])"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "PetitionFrameRequestButton",
+      "nativeMouse": true,
+      "label": "offer-signature-1"
+    },
+    {
+      "op": "peer_command",
+      "timeout": 4,
+      "peer": 0,
+      "action": "petition_sign",
+      "value": 5
+    },
+    {
+      "op": "peer_command",
+      "timeout": 4,
+      "peer": 0,
+      "action": "petition_wait_signed",
+      "value": 0
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 4,
+      "condition": "QACharterOpen(1) and QAArena.signed==1"
+    },
+    {
+      "op": "peer_target",
+      "timeout": 4,
+      "peer": 1
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "assert(UnitName('target')==QAArena.signerNames[2] and tonumber(UnitGUID('target'):sub(3),16)==QAUiPeerGuids[2])"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "PetitionFrameRequestButton",
+      "nativeMouse": true,
+      "label": "offer-signature-2"
+    },
+    {
+      "op": "peer_command",
+      "timeout": 4,
+      "peer": 1,
+      "action": "petition_sign",
+      "value": 5
+    },
+    {
+      "op": "peer_command",
+      "timeout": 4,
+      "peer": 1,
+      "action": "petition_wait_signed",
+      "value": 0
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 4,
+      "condition": "QACharterOpen(2) and QAArena.signed==2"
+    },
+    {
+      "op": "peer_target",
+      "timeout": 4,
+      "peer": 2
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "assert(UnitName('target')==QAArena.signerNames[3] and tonumber(UnitGUID('target'):sub(3),16)==QAUiPeerGuids[3])"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "PetitionFrameRequestButton",
+      "nativeMouse": true,
+      "label": "offer-signature-3"
+    },
+    {
+      "op": "peer_command",
+      "timeout": 4,
+      "peer": 2,
+      "action": "petition_sign",
+      "value": 5
+    },
+    {
+      "op": "peer_command",
+      "timeout": 4,
+      "peer": 2,
+      "action": "petition_wait_signed",
+      "value": 0
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 4,
+      "condition": "QACharterOpen(3) and QAArena.signed==3"
+    },
+    {
+      "op": "peer_target",
+      "timeout": 4,
+      "peer": 3
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "assert(UnitName('target')==QAArena.signerNames[4] and tonumber(UnitGUID('target'):sub(3),16)==QAUiPeerGuids[4])"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "PetitionFrameRequestButton",
+      "nativeMouse": true,
+      "label": "offer-signature-4"
+    },
+    {
+      "op": "peer_command",
+      "timeout": 4,
+      "peer": 3,
+      "action": "petition_sign",
+      "value": 5
+    },
+    {
+      "op": "peer_command",
+      "timeout": 4,
+      "peer": 3,
+      "action": "petition_wait_signed",
+      "value": 0
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 4,
+      "condition": "QACharterOpen(4) and QAArena.signed==4"
+    },
+    {
+      "op": "peer_arena_founders_signatures",
+      "timeout": 5,
+      "count": 4
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 3,
+      "condition": "(function()\nlocal expected={}; for _,name in ipairs(QAArena.signerNames) do expected[name]=true end\nfor i=1,4 do\n    local name=GetPetitionNameInfo(i)\n    if not expected[name] or _G['PetitionFrameMemberName'..i]:GetText()~=name then return false end\n    expected[name]=nil\nend\nreturn not next(expected)\nend)()"
+    },
+    {
+      "op": "capture",
+      "timeout": 3,
+      "name": "02-all-signatures"
+    },
+    {
+      "op": "peer_disconnect_all",
+      "timeout": 65
+    },
+    {
+      "op": "click_frame",
+      "name": "PetitionFrameCancelButton",
+      "nativeMouse": true,
+      "label": "close-signed-owner-charter",
+      "timeout": 2
+    },
+    {
+      "op": "lua",
+      "code": "if IsBagOpen(0) then CloseBackpack() end",
+      "timeout": 5
+    },
+    {
+      "op": "select_entry",
+      "entry": 18897,
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE charter-registrar-return')",
+      "timeout": 5
+    },
+    {
+      "op": "interact",
+      "timeout": 3
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 7
+    },
+    {
+      "op": "dialog_button",
+      "text": "How do I form an arena team?",
+      "label": "charter-registrar-return",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ArenaRegistrarFrame and ArenaRegistrarFrame:IsVisible()",
+      "timeout": 7
+    },
+    {
+      "op": "lua_wait",
+      "condition": "HasFilledPetition() and ArenaRegistrarButton6:IsVisible()",
+      "timeout": 7
+    },
+    {
+      "op": "click_frame",
+      "name": "ArenaRegistrarButton6",
+      "nativeMouse": true,
+      "label": "start-banner",
+      "timeout": 2
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 3,
+      "condition": "PVPBannerFrame:IsVisible() and PVPBannerFrame.teamSize==5 and PVPBannerFrameAcceptButton:IsVisible()"
+    },
+    {
+      "op": "capture",
+      "timeout": 3,
+      "name": "03-banner-original"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "QAArena.icon=PVPBannerFrameStandardEmblem.id; QAArena.border=PVPBannerFrameStandardBorder.id"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "PVPBannerFrameCustomization1RightButton",
+      "nativeMouse": true,
+      "label": "next-emblem"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "PVPBannerFrameCustomization2LeftButton",
+      "nativeMouse": true,
+      "label": "previous-border"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "assert(PVPBannerFrameStandardEmblem.id==QAArena.icon%MAX_TEAM_EMBLEMS+1 and PVPBannerFrameStandardBorder.id==(QAArena.border-2)%MAX_TEAM_BORDERS+1)"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "PVPColorPickerButton3",
+      "nativeMouse": true,
+      "label": "open-color-Banner"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 3,
+      "condition": "ColorPickerFrame:IsVisible() and not OpacitySliderFrame:IsVisible()"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "QAArena.beforeColor=QAArena.Rgb(PVPBannerFrameStandardBanner:GetVertexColor())"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "ColorPickerFrame",
+      "nativeMouse": true,
+      "label": "Banner-value",
+      "xFraction": 0.6032786885245902,
+      "yFraction": 0.25
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "ColorPickerFrame",
+      "nativeMouse": true,
+      "label": "Banner-hue",
+      "xFraction": 0.08524590163934426,
+      "yFraction": 0.48
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "local r,g,b=ColorPickerFrame:GetColorRGB()\nlocal v={r,g,b}; local high=v[1]\nassert(high>0.6 and high<0.92 and high>v[2]+0.35 and high>v[3]+0.35)\nassert(QAArena.Rgb(r,g,b)~=QAArena.beforeColor)\nQAArena.colorBanner=QAArena.Rgb(r,g,b)\nassert(QAArena.Rgb(PVPBannerFrameStandardBanner:GetVertexColor())==QAArena.colorBanner)"
+    },
+    {
+      "op": "capture",
+      "timeout": 3,
+      "name": "04-picker-live-preview"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "ColorPickerOkayButton",
+      "nativeMouse": true,
+      "label": "confirm-color-Banner"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 3,
+      "condition": "not ColorPickerFrame:IsVisible() and PVPBannerFrame:IsVisible() and QAArena.Rgb(PVPBannerFrameStandardBanner:GetVertexColor())==QAArena.colorBanner"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "PVPColorPickerButton1",
+      "nativeMouse": true,
+      "label": "open-color-Emblem"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 3,
+      "condition": "ColorPickerFrame:IsVisible() and not OpacitySliderFrame:IsVisible()"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "QAArena.beforeColor=QAArena.Rgb(PVPBannerFrameStandardEmblem:GetVertexColor())"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "ColorPickerFrame",
+      "nativeMouse": true,
+      "label": "Emblem-value",
+      "xFraction": 0.6032786885245902,
+      "yFraction": 0.31
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "ColorPickerFrame",
+      "nativeMouse": true,
+      "label": "Emblem-hue",
+      "xFraction": 0.35081967213114756,
+      "yFraction": 0.715
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "local r,g,b=ColorPickerFrame:GetColorRGB()\nlocal v={r,g,b}; local high=v[2]\nassert(high>0.6 and high<0.92 and high>v[3]+0.35 and high>v[1]+0.35)\nassert(QAArena.Rgb(r,g,b)~=QAArena.beforeColor)\nQAArena.colorEmblem=QAArena.Rgb(r,g,b)\nassert(QAArena.Rgb(PVPBannerFrameStandardEmblem:GetVertexColor())==QAArena.colorEmblem)"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "ColorPickerOkayButton",
+      "nativeMouse": true,
+      "label": "confirm-color-Emblem"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 3,
+      "condition": "not ColorPickerFrame:IsVisible() and PVPBannerFrame:IsVisible() and QAArena.Rgb(PVPBannerFrameStandardEmblem:GetVertexColor())==QAArena.colorEmblem"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "PVPColorPickerButton2",
+      "nativeMouse": true,
+      "label": "open-color-Border"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 3,
+      "condition": "ColorPickerFrame:IsVisible() and not OpacitySliderFrame:IsVisible()"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "QAArena.beforeColor=QAArena.Rgb(PVPBannerFrameStandardBorder:GetVertexColor())"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "ColorPickerFrame",
+      "nativeMouse": true,
+      "label": "Border-value",
+      "xFraction": 0.6032786885245902,
+      "yFraction": 0.36
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "ColorPickerFrame",
+      "nativeMouse": true,
+      "label": "Border-hue",
+      "xFraction": 0.35081967213114756,
+      "yFraction": 0.245
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "local r,g,b=ColorPickerFrame:GetColorRGB()\nlocal v={r,g,b}; local high=v[3]\nassert(high>0.6 and high<0.92 and high>v[1]+0.35 and high>v[2]+0.35)\nassert(QAArena.Rgb(r,g,b)~=QAArena.beforeColor)\nQAArena.colorBorder=QAArena.Rgb(r,g,b)\nassert(QAArena.Rgb(PVPBannerFrameStandardBorder:GetVertexColor())==QAArena.colorBorder)"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "ColorPickerOkayButton",
+      "nativeMouse": true,
+      "label": "confirm-color-Border"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 3,
+      "condition": "not ColorPickerFrame:IsVisible() and PVPBannerFrame:IsVisible() and QAArena.Rgb(PVPBannerFrameStandardBorder:GetVertexColor())==QAArena.colorBorder"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "assert(QAArena.colorBanner~=QAArena.colorEmblem and QAArena.colorBanner~=QAArena.colorBorder and\n       QAArena.colorEmblem~=QAArena.colorBorder)\nprint(('QA_ARENA_PALETTE preview %d %d %d %d %d'):format(QAArena.colorBanner,\n    PVPBannerFrameStandardEmblem.id,QAArena.colorEmblem,PVPBannerFrameStandardBorder.id,QAArena.colorBorder))"
+    },
+    {
+      "op": "capture",
+      "timeout": 3,
+      "name": "05-banner-selected"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "print('QA_MOVE charter-turn-in')"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "PVPBannerFrameAcceptButton",
+      "nativeMouse": true,
+      "label": "register-arena-team"
+    },
+    {
+      "op": "peer_arena_founders_turn_in",
+      "timeout": 10,
+      "code": 0
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 12,
+      "condition": "GetItemCount(23562)==0 and GetMoney()==1000000 and QAArena.Team()~=nil and not PVPBannerFrame:IsVisible()"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 3,
+      "condition": "QAArena.Team()~=nil"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "ArenaTeamRoster(3)"
+    },
+    {
+      "op": "peer_arena_founders_roster",
+      "timeout": 12
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "PVPMicroButton",
+      "nativeMouse": true,
+      "label": "pvp-panel-initial"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 3,
+      "condition": "PVPFrame:IsVisible() and QAArena.Team()~=nil"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "local bg,icon,fg,borderStyle,edge=QAArena.Team()\nlocal rendered\nfor i=1,3 do\n    local row='PVPTeam'..i\n    if _G[row]:GetID()==QAArena.slot and _G[row..'Data']:IsVisible() then\n        assert(_G[row..'DataName']:GetText()==QAArena.name and _G[row..'Standard']:IsVisible())\n        local banner,border,emblem=_G[row..'StandardBanner'],_G[row..'StandardBorder'],_G[row..'StandardEmblem']\n        assert(banner:IsVisible() and border:IsVisible() and emblem:IsVisible())\n        assert(QAArena.Rgb(banner:GetVertexColor())==bg and QAArena.Rgb(border:GetVertexColor())==edge and\n               QAArena.Rgb(emblem:GetVertexColor())==fg)\n        assert(banner:GetTexture():lower():match('pvp%-banner%-'..QAArena.size..'$') and\n               border:GetTexture():lower():match('pvp%-banner%-'..QAArena.size..'%-border%-'..borderStyle..'$') and\n               emblem:GetTexture():lower():match('pvp%-banner%-emblem%-'..icon..'$'))\n        assert(not rendered); rendered=true\n    end\nend\nassert(rendered)"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "QAArena.BannerProof('initial')"
+    },
+    {
+      "op": "capture",
+      "timeout": 3,
+      "name": "06-team-initial"
+    }
+  ],
+  "qaRelogSteps": [
+    {
+      "op": "wait_world",
+      "timeout": 110
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "QAArena = {name='${QA_ARENA_NAME}', size=5, slot=3, entry=23562, signed=0}\nfunction QAArena.Rgb(r,g,b)\n    return math.floor(r*255+0.5)*65536+math.floor(g*255+0.5)*256+math.floor(b*255+0.5)\nend\nfunction QAArena.Team()\n    local info={GetArenaTeam(QAArena.slot)}\n    if info[1]~=QAArena.name or info[2]~=QAArena.size or not IsArenaTeamCaptain(QAArena.slot) then return end\n    return QAArena.Rgb(info[12],info[13],info[14]),info[15],QAArena.Rgb(info[16],info[17],info[18]),\n           info[19],QAArena.Rgb(info[20],info[21],info[22])\nend\nfunction QAArena.BannerProof(label)\n    local bg,icon,fg,border,edge=QAArena.Team()\n    assert(bg and icon and fg and border and edge)\n    print(('QA_ARENA_PALETTE %s %d %d %d %d %d'):format(label,bg,icon,fg,border,edge))\nend"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 3,
+      "condition": "QAArena.Team()~=nil"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "ArenaTeamRoster(3)"
+    },
+    {
+      "op": "peer_arena_founders_roster",
+      "timeout": 12
+    },
+    {
+      "op": "click_frame",
+      "timeout": 2,
+      "name": "PVPMicroButton",
+      "nativeMouse": true,
+      "label": "pvp-panel-relog"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 3,
+      "condition": "PVPFrame:IsVisible() and QAArena.Team()~=nil"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "local bg,icon,fg,borderStyle,edge=QAArena.Team()\nlocal rendered\nfor i=1,3 do\n    local row='PVPTeam'..i\n    if _G[row]:GetID()==QAArena.slot and _G[row..'Data']:IsVisible() then\n        assert(_G[row..'DataName']:GetText()==QAArena.name and _G[row..'Standard']:IsVisible())\n        local banner,border,emblem=_G[row..'StandardBanner'],_G[row..'StandardBorder'],_G[row..'StandardEmblem']\n        assert(banner:IsVisible() and border:IsVisible() and emblem:IsVisible())\n        assert(QAArena.Rgb(banner:GetVertexColor())==bg and QAArena.Rgb(border:GetVertexColor())==edge and\n               QAArena.Rgb(emblem:GetVertexColor())==fg)\n        assert(banner:GetTexture():lower():match('pvp%-banner%-'..QAArena.size..'$') and\n               border:GetTexture():lower():match('pvp%-banner%-'..QAArena.size..'%-border%-'..borderStyle..'$') and\n               emblem:GetTexture():lower():match('pvp%-banner%-emblem%-'..icon..'$'))\n        assert(not rendered); rendered=true\n    end\nend\nassert(rendered)"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "QAArena.BannerProof('relog')"
+    },
+    {
+      "op": "capture",
+      "timeout": 3,
+      "name": "07-team-relog"
+    },
+    {
+      "op": "lua",
+      "timeout": 5,
+      "code": "assert(GetItemCount(23562)==0 and GetMoney()==1000000 and GetNumArenaTeams()==1)"
+    }
+  ],
+  "qaArena": true,
+  "qaPosition": {
+    "map": 530,
+    "x": -2162.02,
+    "y": 6664.19,
+    "z": 2.58939,
+    "facing": 0.7854
+  },
+  "qaArenaFounders": true,
+  "qaArenaTeamSize": 5,
+  "qaExtraPeers": 3,
+  "qaRelogPacketFrames": [
+    {
+      "name": "arena-identity-received",
+      "direction": "rx",
+      "opcode": "034C",
+      "minCount": 1
+    },
+    {
+      "name": "arena-roster-received",
+      "direction": "rx",
+      "opcode": "034E",
+      "minCount": 1
+    },
+    {
+      "name": "no-repeat-charter-buy",
+      "direction": "tx",
+      "opcode": "01BD",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-repeat-charter-turn-in",
+      "direction": "tx",
+      "opcode": "01C4",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ]
+}

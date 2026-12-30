@@ -323,6 +323,7 @@ namespace WowLuaApi
     int SetInspectTalentTooltip(lua_State* L);
     void RegisterTabardApi(lua_State* L);
     void RegisterPetitionApi(lua_State* L);
+    void InstallArenaBannerColorPicker(FWowLuaVM& Lua);
     void RegisterPvpApi(lua_State* L);
     void RegisterLfgApi(lua_State* L);
     void UpdateLfgState(lua_State* L);
@@ -352,6 +353,7 @@ namespace WowLuaApi
     void RegisterPetStableApi(lua_State* L);
     void RegisterHunterServiceApi(lua_State* L);
     void InstallHunterPetDialogs(FWowLuaVM& Lua);
+    void InstallUnitMenuGuards(FWowLuaVM& Lua);
     FString SpellIconForUi(FWowLuaContext* Context, uint32 SpellId);
     void RegisterReputationApi(lua_State* L);
     void UpdateWatchedFaction(lua_State* L);

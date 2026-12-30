@@ -1,0 +1,1059 @@
+{
+  "description": "A real guild charter is refused with eight signatures, persists with nine, and founds a guild of exactly ten owned characters after relog.",
+  "qaClass": 8,
+  "qaGm": false,
+  "qaLevel": 80,
+  "qaPeer": true,
+  "peerClass": 1,
+  "peerLevel": 80,
+  "width": 1280,
+  "height": 900,
+  "peerOffset": 2,
+  "peerOffsetY": 1,
+  "qaSpawnEntry": 4974,
+  "qaSpawnGuid": 79681,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": -2.5,
+  "qaGuildFounders": true,
+  "qaGuild": true,
+  "qaExtraPeers": 8,
+  "qaPacketFrames": [
+    {
+      "name": "registrar-select",
+      "direction": "tx",
+      "opcode": "017C",
+      "minCount": 1,
+      "phase": "founders-vendor",
+      "maxCount": 1,
+      "minBytes": 16,
+      "maxBytes": 16
+    },
+    {
+      "name": "registrar-list",
+      "direction": "rx",
+      "opcode": "01BC",
+      "minCount": 1,
+      "phase": "founders-vendor",
+      "maxCount": 1,
+      "minBytes": 33,
+      "maxBytes": 33
+    },
+    {
+      "name": "charter-buy",
+      "direction": "tx",
+      "opcode": "01BD",
+      "minCount": 1,
+      "phase": "founders-buy",
+      "maxCount": 1,
+      "minBytes": 96,
+      "maxBytes": 96
+    },
+    {
+      "name": "charter-item-push",
+      "direction": "rx",
+      "opcode": "0166",
+      "minCount": 1,
+      "phase": "founders-buy",
+      "maxCount": 1
+    },
+    {
+      "name": "open-owned-charter",
+      "direction": "tx",
+      "opcode": "01BE",
+      "minCount": 1,
+      "phase": "founders-open",
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "empty-charter",
+      "direction": "rx",
+      "opcode": "01BF",
+      "minCount": 1,
+      "phase": "founders-open",
+      "maxCount": 1,
+      "minBytes": 21,
+      "maxBytes": 21
+    },
+    {
+      "name": "charter-information",
+      "direction": "rx",
+      "opcode": "01C7",
+      "minCount": 1,
+      "phase": "founders-open",
+      "maxCount": 1
+    },
+    {
+      "name": "eight-offers",
+      "direction": "tx",
+      "opcode": "01C3",
+      "minCount": 8,
+      "phase": "founders-sign-eight",
+      "maxCount": 8,
+      "minBytes": 20,
+      "maxBytes": 20
+    },
+    {
+      "name": "eight-peers-receive-charter",
+      "direction": "rx",
+      "opcode": "01BF",
+      "minCount": 8,
+      "phase": "founders-sign-eight",
+      "maxCount": 8,
+      "minBytes": 21,
+      "maxBytes": 105
+    },
+    {
+      "name": "eight-signs",
+      "direction": "tx",
+      "opcode": "01C0",
+      "minCount": 8,
+      "phase": "founders-sign-eight",
+      "maxCount": 8,
+      "minBytes": 9,
+      "maxBytes": 9
+    },
+    {
+      "name": "eight-owner-and-peer-results",
+      "direction": "rx",
+      "opcode": "01C1",
+      "minCount": 16,
+      "phase": "founders-sign-eight",
+      "maxCount": 16,
+      "minBytes": 20,
+      "maxBytes": 20
+    },
+    {
+      "name": "eighth-turn-in",
+      "direction": "tx",
+      "opcode": "01C4",
+      "minCount": 1,
+      "phase": "founders-refusal",
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "refusal-result",
+      "direction": "rx",
+      "opcode": "01C5",
+      "minCount": 1,
+      "phase": "founders-refusal",
+      "maxCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "reopen-owned-charter-after-refusal",
+      "direction": "tx",
+      "opcode": "01BE",
+      "minCount": 1,
+      "phase": "founders-reopen-refused",
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "eight-retained-after-refusal",
+      "direction": "rx",
+      "opcode": "01BF",
+      "minCount": 1,
+      "phase": "founders-reopen-refused",
+      "maxCount": 1,
+      "minBytes": 117,
+      "maxBytes": 117
+    },
+    {
+      "name": "ninth-offer",
+      "direction": "tx",
+      "opcode": "01C3",
+      "minCount": 1,
+      "phase": "founders-sign-nine",
+      "maxCount": 1,
+      "minBytes": 20,
+      "maxBytes": 20
+    },
+    {
+      "name": "ninth-peer-gets-eight",
+      "direction": "rx",
+      "opcode": "01BF",
+      "minCount": 1,
+      "phase": "founders-sign-nine",
+      "maxCount": 1,
+      "minBytes": 117,
+      "maxBytes": 117
+    },
+    {
+      "name": "ninth-sign",
+      "direction": "tx",
+      "opcode": "01C0",
+      "minCount": 1,
+      "phase": "founders-sign-nine",
+      "maxCount": 1,
+      "minBytes": 9,
+      "maxBytes": 9
+    },
+    {
+      "name": "ninth-owner-and-peer-results",
+      "direction": "rx",
+      "opcode": "01C1",
+      "minCount": 2,
+      "phase": "founders-sign-nine",
+      "maxCount": 2,
+      "minBytes": 20,
+      "maxBytes": 20
+    },
+    {
+      "name": "no-gm-chat",
+      "direction": "tx",
+      "opcode": "0095",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 70,
+      "map": 0
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 20
+    },
+    {
+      "op": "assert_map",
+      "timeout": 4,
+      "id": 0
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "assert(UnitName('player'):match('^Uiq[a-z]+$') and UnitLevel('player')==80 and not IsInGuild())\nlocal q={Title='${QA_CHARTER_NAME}', Names={${QA_FOUNDER_NAMES}}, Entry=5863, Paid=2999000, Refusals=0, Signed=0}\nQAFounders=q\nassert(#q.Names==9)\nlocal expected={}\nfor _,name in ipairs(q.Names) do\n    assert(name:match('^Uiq[a-z]+$') and name~=UnitName('player') and not expected[name])\n    expected[name]=true\nend\nlocal errors=CreateFrame('Frame')\nerrors:RegisterEvent('UI_ERROR_MESSAGE')\nerrors:SetScript('OnEvent',function(_,_,message)\n    if message==ERR_PETITION_NOT_ENOUGH_SIGNATURES then q.Refusals=q.Refusals+1 end\nend)\nlocal system=CreateFrame('Frame')\nsystem:RegisterEvent('CHAT_MSG_SYSTEM')\nlocal signMessages, seen={}, {}\nfor _,name in ipairs(q.Names) do signMessages[format(ERR_PETITION_SIGNED_S,name)]=name end\nsystem:SetScript('OnEvent',function(_,_,message)\n    local name=signMessages[message]\n    if name and not seen[name] then seen[name]=true; q.Signed=q.Signed+1 end\nend)\nfunction q.Slot()\n    for slot=1,GetContainerNumSlots(0) do\n        if GetContainerItemID(0,slot)==q.Entry then return slot end\n    end\nend\nfunction q.BagButton()\n    local slot=q.Slot()\n    if not slot then return end\n    for i=1,NUM_CONTAINER_FRAMES do\n        local bag=_G['ContainerFrame'..i]\n        if bag and bag:IsVisible() and bag:GetID()==0 then\n            return bag:GetName()..'Item'..(bag.size+1-slot)\n        end\n    end\nend\nfunction q.Charter(count)\n    if not (PetitionFrame and PetitionFrame:IsVisible()) or GetNumPetitionNames()~=count then return false end\n    local kind,title,_,cap,owner,owned,required=GetPetitionInfo()\n    if kind~='guild' or title~=q.Title or cap<9 or owner~=UnitName('player') or not owned or required~=9\n        or PetitionFrameCharterName:GetText()~=q.Title or PetitionFrameMasterName:GetText()~=owner\n        or PetitionFrameSignButton:IsVisible() or not PetitionFrameRequestButton:IsVisible() then return false end\n    local missing={}\n    for i=1,count do missing[q.Names[i]]=true end\n    for i=1,count do\n        local name=GetPetitionNameInfo(i)\n        local row=_G['PetitionFrameMemberName'..i]\n        if not name or not missing[name] or not row:IsVisible() or row:GetText()~=name then return false end\n        missing[name]=nil\n    end\n    return not next(missing)\nend\nfunction q.Roster()\n    if not GuildFrame:IsVisible() or GetGuildInfo('player')~=q.Title or not IsGuildLeader() then return false end\n    local total,online=GetNumGuildMembers(true)\n    if total~=10 or online~=1 or GetNumGuildMembers()~=10 then return false end\n    local owner=UnitName('player')\n    local remaining={[owner]=true}\n    for _,name in ipairs(q.Names) do remaining[name]=true end\n    for i=1,10 do\n        local name,rank,rankId,_,_,_,_,_,onlineFlag=GetGuildRosterInfo(i)\n        if not name or not remaining[name] or not rank or rank=='' then return false end\n        if name==owner then\n            if rankId~=0 or not onlineFlag then return false end\n        elseif rankId==0 or onlineFlag then return false end\n        remaining[name]=nil\n    end\n    return not next(remaining)\nend\nassert(GetItemCount(QAFounders.Entry)==0 and GetMoney()==3000000)"
+    },
+    {
+      "op": "select_entry",
+      "timeout": 6,
+      "entry": 4974
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "print('QA_MOVE founders-vendor')"
+    },
+    {
+      "op": "interact",
+      "timeout": 3
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 6
+    },
+    {
+      "op": "dialog_button",
+      "timeout": 5,
+      "text": "How do I form a guild?",
+      "label": "founders-vendor",
+      "nativeMouse": true,
+      "click": true
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 5,
+      "condition": "GuildRegistrarFrame and GuildRegistrarFrame:IsVisible()"
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "assert(GetGuildCharterCost()==1000)"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 5,
+      "name": "GuildRegistrarButton1",
+      "nativeMouse": true,
+      "label": "founders-purchase-page"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 5,
+      "condition": "GuildRegistrarPurchaseFrame:IsVisible()"
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "GuildRegistrarFrameEditBox:SetText(QAFounders.Title); print('QA_MOVE founders-buy')"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 5,
+      "name": "GuildRegistrarFramePurchaseButton",
+      "nativeMouse": true,
+      "label": "founders-purchase"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 8,
+      "condition": "GetItemCount(QAFounders.Entry)==1 and GetMoney()==QAFounders.Paid and not GuildRegistrarFrame:IsVisible()"
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "if not IsBagOpen(0) then OpenBackpack() end; QAFoundersButton=assert(QAFounders.BagButton()); print('QA_MOVE founders-open')"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 5,
+      "nameFromGlobal": "QAFoundersButton",
+      "nativeMouse": true,
+      "button": "RightButton",
+      "label": "founders-open"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 8,
+      "condition": "QAFounders.Charter(0)"
+    },
+    {
+      "op": "peer_guild_founders_signatures",
+      "timeout": 5,
+      "count": 0
+    },
+    {
+      "op": "peer_start_all",
+      "timeout": 65
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "for i,name in ipairs(QAFounders.Names) do assert(QAUiPeerNames[i]==name and QAUiPeerGuids[i]>0) end"
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "print('QA_MOVE founders-sign-eight')"
+    },
+    {
+      "op": "peer_target",
+      "timeout": 3,
+      "peer": 0
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "assert(UnitName('target')==QAFounders.Names[1])"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 3,
+      "name": "PetitionFrameRequestButton",
+      "nativeMouse": true,
+      "label": "offer-founder-1"
+    },
+    {
+      "op": "peer_command",
+      "timeout": 3,
+      "peer": 0,
+      "action": "petition_sign",
+      "value": 0
+    },
+    {
+      "op": "peer_command",
+      "timeout": 3,
+      "peer": 0,
+      "action": "petition_wait_signed",
+      "value": 0
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 3,
+      "condition": "GetNumPetitionNames()==1 and QAFounders.Signed==1"
+    },
+    {
+      "op": "peer_target",
+      "timeout": 3,
+      "peer": 1
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "assert(UnitName('target')==QAFounders.Names[2])"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 3,
+      "name": "PetitionFrameRequestButton",
+      "nativeMouse": true,
+      "label": "offer-founder-2"
+    },
+    {
+      "op": "peer_command",
+      "timeout": 3,
+      "peer": 1,
+      "action": "petition_sign",
+      "value": 0
+    },
+    {
+      "op": "peer_command",
+      "timeout": 3,
+      "peer": 1,
+      "action": "petition_wait_signed",
+      "value": 0
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 3,
+      "condition": "GetNumPetitionNames()==2 and QAFounders.Signed==2"
+    },
+    {
+      "op": "peer_target",
+      "timeout": 3,
+      "peer": 2
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "assert(UnitName('target')==QAFounders.Names[3])"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 3,
+      "name": "PetitionFrameRequestButton",
+      "nativeMouse": true,
+      "label": "offer-founder-3"
+    },
+    {
+      "op": "peer_command",
+      "timeout": 3,
+      "peer": 2,
+      "action": "petition_sign",
+      "value": 0
+    },
+    {
+      "op": "peer_command",
+      "timeout": 3,
+      "peer": 2,
+      "action": "petition_wait_signed",
+      "value": 0
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 3,
+      "condition": "GetNumPetitionNames()==3 and QAFounders.Signed==3"
+    },
+    {
+      "op": "peer_target",
+      "timeout": 3,
+      "peer": 3
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "assert(UnitName('target')==QAFounders.Names[4])"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 3,
+      "name": "PetitionFrameRequestButton",
+      "nativeMouse": true,
+      "label": "offer-founder-4"
+    },
+    {
+      "op": "peer_command",
+      "timeout": 3,
+      "peer": 3,
+      "action": "petition_sign",
+      "value": 0
+    },
+    {
+      "op": "peer_command",
+      "timeout": 3,
+      "peer": 3,
+      "action": "petition_wait_signed",
+      "value": 0
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 3,
+      "condition": "GetNumPetitionNames()==4 and QAFounders.Signed==4"
+    },
+    {
+      "op": "peer_target",
+      "timeout": 3,
+      "peer": 4
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "assert(UnitName('target')==QAFounders.Names[5])"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 3,
+      "name": "PetitionFrameRequestButton",
+      "nativeMouse": true,
+      "label": "offer-founder-5"
+    },
+    {
+      "op": "peer_command",
+      "timeout": 3,
+      "peer": 4,
+      "action": "petition_sign",
+      "value": 0
+    },
+    {
+      "op": "peer_command",
+      "timeout": 3,
+      "peer": 4,
+      "action": "petition_wait_signed",
+      "value": 0
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 3,
+      "condition": "GetNumPetitionNames()==5 and QAFounders.Signed==5"
+    },
+    {
+      "op": "peer_target",
+      "timeout": 3,
+      "peer": 5
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "assert(UnitName('target')==QAFounders.Names[6])"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 3,
+      "name": "PetitionFrameRequestButton",
+      "nativeMouse": true,
+      "label": "offer-founder-6"
+    },
+    {
+      "op": "peer_command",
+      "timeout": 3,
+      "peer": 5,
+      "action": "petition_sign",
+      "value": 0
+    },
+    {
+      "op": "peer_command",
+      "timeout": 3,
+      "peer": 5,
+      "action": "petition_wait_signed",
+      "value": 0
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 3,
+      "condition": "GetNumPetitionNames()==6 and QAFounders.Signed==6"
+    },
+    {
+      "op": "peer_target",
+      "timeout": 3,
+      "peer": 6
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "assert(UnitName('target')==QAFounders.Names[7])"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 3,
+      "name": "PetitionFrameRequestButton",
+      "nativeMouse": true,
+      "label": "offer-founder-7"
+    },
+    {
+      "op": "peer_command",
+      "timeout": 3,
+      "peer": 6,
+      "action": "petition_sign",
+      "value": 0
+    },
+    {
+      "op": "peer_command",
+      "timeout": 3,
+      "peer": 6,
+      "action": "petition_wait_signed",
+      "value": 0
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 3,
+      "condition": "GetNumPetitionNames()==7 and QAFounders.Signed==7"
+    },
+    {
+      "op": "peer_target",
+      "timeout": 3,
+      "peer": 7
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "assert(UnitName('target')==QAFounders.Names[8])"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 3,
+      "name": "PetitionFrameRequestButton",
+      "nativeMouse": true,
+      "label": "offer-founder-8"
+    },
+    {
+      "op": "peer_command",
+      "timeout": 3,
+      "peer": 7,
+      "action": "petition_sign",
+      "value": 0
+    },
+    {
+      "op": "peer_command",
+      "timeout": 3,
+      "peer": 7,
+      "action": "petition_wait_signed",
+      "value": 0
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 3,
+      "condition": "GetNumPetitionNames()==8 and QAFounders.Signed==8"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 5,
+      "condition": "QAFounders.Charter(8)"
+    },
+    {
+      "op": "peer_guild_founders_signatures",
+      "timeout": 5,
+      "count": 8
+    },
+    {
+      "op": "click_frame",
+      "timeout": 5,
+      "name": "PetitionFrameCancelButton",
+      "nativeMouse": true,
+      "label": "close-before-refusal"
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "if IsBagOpen(0) then CloseBackpack() end"
+    },
+    {
+      "op": "select_entry",
+      "timeout": 6,
+      "entry": 4974
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "print('QA_MOVE founders-vendor-refusal')"
+    },
+    {
+      "op": "interact",
+      "timeout": 3
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 6
+    },
+    {
+      "op": "dialog_button",
+      "timeout": 5,
+      "text": "How do I form a guild?",
+      "label": "founders-vendor-refusal",
+      "nativeMouse": true,
+      "click": true
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 5,
+      "condition": "GuildRegistrarFrame and GuildRegistrarFrame:IsVisible()"
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "assert(QAFounders.Refusals==0 and not IsInGuild()); QAFounders.CharterBefore=assert(GetContainerItemLink(0,QAFounders.Slot())); print('QA_MOVE founders-refusal')"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 5,
+      "name": "GuildRegistrarButton2",
+      "nativeMouse": true,
+      "label": "turn-in-eight-signatures"
+    },
+    {
+      "op": "peer_guild_founders_turn_in",
+      "timeout": 6,
+      "code": 4
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 8,
+      "condition": "QAFounders.Refusals==1 and not IsInGuild() and GetItemCount(QAFounders.Entry)==1 and GetMoney()==QAFounders.Paid and GetContainerItemLink(0,QAFounders.Slot())==QAFounders.CharterBefore"
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "print('QA_FOUNDER_PROOF eight-refused')"
+    },
+    {
+      "op": "capture",
+      "timeout": 5,
+      "name": "01-eight-signature-refusal"
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "if GuildRegistrarFrame:IsVisible() then HideUIPanel(GuildRegistrarFrame) end"
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "if not IsBagOpen(0) then OpenBackpack() end; QAFoundersButton=assert(QAFounders.BagButton()); print('QA_MOVE founders-reopen-refused')"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 5,
+      "nameFromGlobal": "QAFoundersButton",
+      "nativeMouse": true,
+      "button": "RightButton",
+      "label": "founders-reopen-refused"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 8,
+      "condition": "QAFounders.Charter(8)"
+    },
+    {
+      "op": "peer_guild_founders_signatures",
+      "timeout": 5,
+      "count": 8
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "print('QA_MOVE founders-sign-nine')"
+    },
+    {
+      "op": "peer_target",
+      "timeout": 3,
+      "peer": 8
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "assert(UnitName('target')==QAFounders.Names[9])"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 3,
+      "name": "PetitionFrameRequestButton",
+      "nativeMouse": true,
+      "label": "offer-founder-9"
+    },
+    {
+      "op": "peer_command",
+      "timeout": 3,
+      "peer": 8,
+      "action": "petition_sign",
+      "value": 0
+    },
+    {
+      "op": "peer_command",
+      "timeout": 3,
+      "peer": 8,
+      "action": "petition_wait_signed",
+      "value": 0
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 3,
+      "condition": "GetNumPetitionNames()==9 and QAFounders.Signed==9"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 7,
+      "condition": "QAFounders.Charter(9) and QAFounders.Refusals==1 and not IsInGuild()"
+    },
+    {
+      "op": "peer_guild_founders_signatures",
+      "timeout": 5,
+      "count": 9
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "print('QA_FOUNDER_PROOF nine-signed')"
+    },
+    {
+      "op": "capture",
+      "timeout": 5,
+      "name": "02-nine-signatures"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 5,
+      "name": "PetitionFrameCancelButton",
+      "nativeMouse": true,
+      "label": "close-before-logout"
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "if IsBagOpen(0) then CloseBackpack() end"
+    },
+    {
+      "op": "peer_disconnect_all",
+      "timeout": 75
+    }
+  ],
+  "qaRelogPacketFrames": [
+    {
+      "name": "open-owned-charter-after-relog",
+      "direction": "tx",
+      "opcode": "01BE",
+      "minCount": 1,
+      "phase": "founders-retained",
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "nine-signatures-after-relog",
+      "direction": "rx",
+      "opcode": "01BF",
+      "minCount": 1,
+      "phase": "founders-retained",
+      "maxCount": 1,
+      "minBytes": 129,
+      "maxBytes": 129
+    },
+    {
+      "name": "retained-charter-information",
+      "direction": "rx",
+      "opcode": "01C7",
+      "minCount": 1,
+      "phase": "founders-retained",
+      "maxCount": 1
+    },
+    {
+      "name": "ninth-turn-in",
+      "direction": "tx",
+      "opcode": "01C4",
+      "minCount": 1,
+      "phase": "founders-register",
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "creation-result",
+      "direction": "rx",
+      "opcode": "01C5",
+      "minCount": 1,
+      "phase": "founders-register",
+      "maxCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "server-roster-request",
+      "direction": "tx",
+      "opcode": "0089",
+      "minCount": 1
+    },
+    {
+      "name": "server-roster-response",
+      "direction": "rx",
+      "opcode": "008A",
+      "minCount": 1
+    },
+    {
+      "name": "no-additional-purchase",
+      "direction": "tx",
+      "opcode": "01BD",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-additional-signature",
+      "direction": "tx",
+      "opcode": "01C0",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-gm-chat",
+      "direction": "tx",
+      "opcode": "0095",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "qaRelogSteps": [
+    {
+      "op": "wait_world",
+      "timeout": 80,
+      "map": 0
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 20
+    },
+    {
+      "op": "assert_map",
+      "timeout": 4,
+      "id": 0
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "assert(UnitName('player'):match('^Uiq[a-z]+$') and UnitLevel('player')==80 and not IsInGuild())\nlocal q={Title='${QA_CHARTER_NAME}', Names={${QA_FOUNDER_NAMES}}, Entry=5863, Paid=2999000, Refusals=0, Signed=0}\nQAFounders=q\nassert(#q.Names==9)\nlocal expected={}\nfor _,name in ipairs(q.Names) do\n    assert(name:match('^Uiq[a-z]+$') and name~=UnitName('player') and not expected[name])\n    expected[name]=true\nend\nlocal errors=CreateFrame('Frame')\nerrors:RegisterEvent('UI_ERROR_MESSAGE')\nerrors:SetScript('OnEvent',function(_,_,message)\n    if message==ERR_PETITION_NOT_ENOUGH_SIGNATURES then q.Refusals=q.Refusals+1 end\nend)\nlocal system=CreateFrame('Frame')\nsystem:RegisterEvent('CHAT_MSG_SYSTEM')\nlocal signMessages, seen={}, {}\nfor _,name in ipairs(q.Names) do signMessages[format(ERR_PETITION_SIGNED_S,name)]=name end\nsystem:SetScript('OnEvent',function(_,_,message)\n    local name=signMessages[message]\n    if name and not seen[name] then seen[name]=true; q.Signed=q.Signed+1 end\nend)\nfunction q.Slot()\n    for slot=1,GetContainerNumSlots(0) do\n        if GetContainerItemID(0,slot)==q.Entry then return slot end\n    end\nend\nfunction q.BagButton()\n    local slot=q.Slot()\n    if not slot then return end\n    for i=1,NUM_CONTAINER_FRAMES do\n        local bag=_G['ContainerFrame'..i]\n        if bag and bag:IsVisible() and bag:GetID()==0 then\n            return bag:GetName()..'Item'..(bag.size+1-slot)\n        end\n    end\nend\nfunction q.Charter(count)\n    if not (PetitionFrame and PetitionFrame:IsVisible()) or GetNumPetitionNames()~=count then return false end\n    local kind,title,_,cap,owner,owned,required=GetPetitionInfo()\n    if kind~='guild' or title~=q.Title or cap<9 or owner~=UnitName('player') or not owned or required~=9\n        or PetitionFrameCharterName:GetText()~=q.Title or PetitionFrameMasterName:GetText()~=owner\n        or PetitionFrameSignButton:IsVisible() or not PetitionFrameRequestButton:IsVisible() then return false end\n    local missing={}\n    for i=1,count do missing[q.Names[i]]=true end\n    for i=1,count do\n        local name=GetPetitionNameInfo(i)\n        local row=_G['PetitionFrameMemberName'..i]\n        if not name or not missing[name] or not row:IsVisible() or row:GetText()~=name then return false end\n        missing[name]=nil\n    end\n    return not next(missing)\nend\nfunction q.Roster()\n    if not GuildFrame:IsVisible() or GetGuildInfo('player')~=q.Title or not IsGuildLeader() then return false end\n    local total,online=GetNumGuildMembers(true)\n    if total~=10 or online~=1 or GetNumGuildMembers()~=10 then return false end\n    local owner=UnitName('player')\n    local remaining={[owner]=true}\n    for _,name in ipairs(q.Names) do remaining[name]=true end\n    for i=1,10 do\n        local name,rank,rankId,_,_,_,_,_,onlineFlag=GetGuildRosterInfo(i)\n        if not name or not remaining[name] or not rank or rank=='' then return false end\n        if name==owner then\n            if rankId~=0 or not onlineFlag then return false end\n        elseif rankId==0 or onlineFlag then return false end\n        remaining[name]=nil\n    end\n    return not next(remaining)\nend\nassert(GetItemCount(QAFounders.Entry)==1 and GetMoney()==QAFounders.Paid)"
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "if not IsBagOpen(0) then OpenBackpack() end; QAFoundersButton=assert(QAFounders.BagButton()); print('QA_MOVE founders-retained')"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 5,
+      "nameFromGlobal": "QAFoundersButton",
+      "nativeMouse": true,
+      "button": "RightButton",
+      "label": "founders-retained"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 10,
+      "condition": "QAFounders.Charter(9)"
+    },
+    {
+      "op": "peer_guild_founders_signatures",
+      "timeout": 5,
+      "count": 9
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "print('QA_FOUNDER_PROOF nine-retained')"
+    },
+    {
+      "op": "capture",
+      "timeout": 5,
+      "name": "03-nine-signatures-after-relog"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 5,
+      "name": "PetitionFrameCancelButton",
+      "nativeMouse": true,
+      "label": "close-before-founding"
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "if IsBagOpen(0) then CloseBackpack() end"
+    },
+    {
+      "op": "select_entry",
+      "timeout": 6,
+      "entry": 4974
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "print('QA_MOVE founders-vendor-register')"
+    },
+    {
+      "op": "interact",
+      "timeout": 3
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 6
+    },
+    {
+      "op": "dialog_button",
+      "timeout": 5,
+      "text": "How do I form a guild?",
+      "label": "founders-vendor-register",
+      "nativeMouse": true,
+      "click": true
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 5,
+      "condition": "GuildRegistrarFrame and GuildRegistrarFrame:IsVisible()"
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "print('QA_MOVE founders-register')"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 5,
+      "name": "GuildRegistrarButton2",
+      "nativeMouse": true,
+      "label": "turn-in-nine-signatures"
+    },
+    {
+      "op": "peer_guild_founders_turn_in",
+      "timeout": 8,
+      "code": 0
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 10,
+      "condition": "IsInGuild() and IsGuildLeader() and GetGuildInfo('player')==QAFounders.Title and GetItemCount(QAFounders.Entry)==0 and GetMoney()==QAFounders.Paid and QAFounders.Refusals==0"
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "if GuildRegistrarFrame:IsVisible() then HideUIPanel(GuildRegistrarFrame) end; print('QA_MOVE founders-roster'); ToggleFriendsPanel()"
+    },
+    {
+      "op": "click_frame",
+      "timeout": 5,
+      "name": "FriendsFrameTab3",
+      "nativeMouse": true,
+      "label": "guild-tab"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 5,
+      "condition": "GuildFrame:IsVisible()"
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "SetGuildRosterShowOffline(true); GuildRoster()"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 8,
+      "condition": "QAFounders.Roster()"
+    },
+    {
+      "op": "peer_guild_founders_roster",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "timeout": 4,
+      "code": "print('QA_FOUNDER_PROOF ten-founded')"
+    },
+    {
+      "op": "capture",
+      "timeout": 5,
+      "name": "04-founder-guild-roster"
+    }
+  ]
+}

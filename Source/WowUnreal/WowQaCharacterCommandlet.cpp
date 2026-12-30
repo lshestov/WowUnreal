@@ -1,4 +1,5 @@
 #include "WowQaCharacterCommandlet.h"
+#include "WowQaPlayerFixtures.h"
 #include "WowConnectionManager.h"
 #include "Async/TaskGraphInterfaces.h"
 #include "Containers/Ticker.h"
@@ -29,6 +30,24 @@ int32 UWowQaCharacterCommandlet::Main(const FString& Params)
     double ExpectedNumber=0; Config->TryGetNumberField(TEXT("guid"),ExpectedNumber);
     if(ExpectedNumber<0 || ExpectedNumber>MAX_uint32 || FMath::FloorToDouble(ExpectedNumber)!=ExpectedNumber) return 1;
     const uint64 Expected=uint64(ExpectedNumber); if(Mode!=TEXT("prepare") && !Expected) return 1;
+    bool bGuildFounders = false, bPreserveGuildFounder = false, bArenaFounders = false, bPreserveArenaFounder = false;
+    if ((Config->HasField(TEXT("qaGuildFounders")) && !Config->TryGetBoolField(TEXT("qaGuildFounders"), bGuildFounders)) ||
+        (Config->HasField(TEXT("qaArenaFounders")) && !Config->TryGetBoolField(TEXT("qaArenaFounders"), bArenaFounders)) ||
+        (Config->HasField(TEXT("qaPreserveGuildFounder")) &&
+            !Config->TryGetBoolField(TEXT("qaPreserveGuildFounder"), bPreserveGuildFounder)) ||
+        (Config->HasField(TEXT("qaPreserveArenaFounder")) &&
+            !Config->TryGetBoolField(TEXT("qaPreserveArenaFounder"), bPreserveArenaFounder))) return 1;
+    const int32 FounderFlags = int32(bGuildFounders) + int32(bPreserveGuildFounder) +
+        int32(bArenaFounders) + int32(bPreserveArenaFounder);
+    if (FounderFlags > 1) return 1;
+#if UE_BUILD_SHIPPING
+    if (FounderFlags) return 1;
+#endif
+    if (FounderFlags && Mode != TEXT("prepare") && Mode != TEXT("delete") &&
+        !(bGuildFounders && Mode == TEXT("disband")) && !(bArenaFounders && Mode == TEXT("disband_arena"))) return 1;
+    uint32 ArenaFounderSize = 0;
+    if (bArenaFounders && !WowQaPlayerFixtures::ReadArenaFounderTeamSize(*Config, ArenaFounderSize)) return 1;
+    const bool bCheckArenaBeforeDelete = Mode == TEXT("delete") && (bArenaFounders || bPreserveArenaFounder);
     double ClassNumber=8,RaceNumber=1,GenderNumber=0;
     Config->TryGetNumberField(TEXT("class"),ClassNumber);Config->TryGetNumberField(TEXT("race"),RaceNumber);Config->TryGetNumberField(TEXT("gender"),GenderNumber);
     const TSet<double> Classes={1,2,3,4,5,6,7,8,9,11},Races={1,2,3,4,5,6,7,8,10,11};
@@ -42,6 +61,7 @@ int32 UWowQaCharacterCommandlet::Main(const FString& Params)
     const bool HunterFixture = RaceNumber == 3 && ClassNumber == 3;
     if (Mode != TEXT("delete") && (GenderNumber != 0 || !(HumanFixture || ShamanFixture || UndeadFixture || HunterFixture))) return 1;
     FString GuildName; double GuildNumber=0; TSet<uint64> Owned;
+    TArray<uint64> ExpectedFounderMembers;
     const bool ArenaDisband=Mode==TEXT("disband_arena");
     const bool CancelAuctions = Mode == TEXT("cancel_auctions");
     TSet<uint32> AuctionIds;
@@ -60,8 +80,32 @@ int32 UWowQaCharacterCommandlet::Main(const FString& Params)
     {
         if(!Config->TryGetStringField(ArenaDisband?TEXT("qaArenaName"):TEXT("qaGuildName"),GuildName) || !Config->TryGetNumberField(ArenaDisband?TEXT("qaArenaId"):TEXT("qaGuildId"),GuildNumber)
             || !GuildName.StartsWith(ArenaDisband?TEXT("QA Arena "):TEXT("QA UI ")) || GuildName.Len()!=(ArenaDisband?17:14) || GuildNumber<1 || GuildNumber>MAX_uint32 || FMath::FloorToDouble(GuildNumber)!=GuildNumber) return 1;
-        Owned.Add(Expected); const TSharedPtr<FJsonObject>* Secondary=nullptr;
-        if(Config->TryGetObjectField(TEXT("secondary"),Secondary)) {double Peer=0; (*Secondary)->TryGetNumberField(TEXT("guid"),Peer); if(Peer>=1 && Peer<=MAX_uint32) Owned.Add(uint64(Peer));}
+        Owned.Add(Expected);
+        if (bGuildFounders || bArenaFounders)
+        {
+            using namespace WowQaPlayerFixtures;
+            TArray<uint64> Founders;
+            const int32 Signers = bArenaFounders ? int32(ArenaFounderSize) - 1 : GuildSignerCount;
+            constexpr int32 MinimumMembers = 1; // Interrupted registration may leave only the owner.
+            if ((bArenaFounders ? !IsArenaFixtureName(GuildName) : !IsGuildFixtureName(GuildName)) ||
+                !ReadPlayerGuids(*Config, bArenaFounders ? TEXT("qaArenaFounderGuids") : TEXT("qaGuildFounderGuids"),
+                    Signers, Signers, Founders) || Founders.Contains(Expected) ||
+                !ReadPlayerGuids(*Config, bArenaFounders ? TEXT("qaArenaMemberGuids") : TEXT("qaGuildMemberGuids"),
+                    MinimumMembers, Signers + 1, ExpectedFounderMembers) ||
+                !ExpectedFounderMembers.Contains(Expected)) return 1;
+            for (const uint64 Founder : Founders) Owned.Add(Founder);
+            for (const uint64 Member : ExpectedFounderMembers) if (!Owned.Contains(Member)) return 1;
+        }
+        else
+        {
+            const TSharedPtr<FJsonObject>* Secondary = nullptr;
+            if (Config->TryGetObjectField(TEXT("secondary"), Secondary))
+            {
+                double Peer = 0;
+                (*Secondary)->TryGetNumberField(TEXT("guid"), Peer);
+                if (Peer >= 1 && Peer <= MAX_uint32) Owned.Add(uint64(Peer));
+            }
+        }
     }
 
     TStrongObjectPtr<UWowConnectionManager> Client(NewObject<UWowConnectionManager>());
@@ -97,7 +141,19 @@ int32 UWowQaCharacterCommandlet::Main(const FString& Params)
                 if(Mode==TEXT("prepare")) {Result=TEXT("prepared"); break;}
                 if (CancelAuctions && LoggingOut) {Result=TEXT("auctions_cancelled"); break;}
                 if(Mode==TEXT("disband") || ArenaDisband || CancelAuctions) {if(!Entering) {Entering=true; Client->EnterWorld(int64(Guid));}}
-                else if(!Deleting) {Deleting=true; Client->DeleteCharacter(int64(Guid));}
+                else if (!Deleting)
+                {
+                    if (FounderFlags && Characters[0].GuildId) break;
+                    if (bCheckArenaBeforeDelete && !LoggingOut)
+                    {
+                        if (!Entering) { Entering = true; Client->EnterWorld(int64(Guid)); }
+                    }
+                    else
+                    {
+                        Deleting = true;
+                        Client->DeleteCharacter(int64(Guid));
+                    }
+                }
             }
             else if(Mode==TEXT("delete")) {Result=TEXT("deleted"); break;}
             else if(Mode==TEXT("prepare") && !Creating) {Creating=true; Client->CreateCharacter(Name,uint8(RaceNumber),uint8(ClassNumber),uint8(GenderNumber));}
@@ -141,22 +197,87 @@ int32 UWowQaCharacterCommandlet::Main(const FString& Params)
                 }
             }
         }
+        else if (State == EWowSessionState::WorldInGame && bCheckArenaBeforeDelete && !LoggingOut)
+        {
+            using namespace WowQaPlayerFixtures;
+            const auto* Player = Client->PacketHandler.EntityManager.GetLocalPlayer();
+            if (Player)
+            {
+                if (Player->Guid != Expected || Player->GetField(PlayerField::GUILD_ID)) break;
+                bool bHasArenaTeam = false;
+                for (int32 Slot = 0; Slot < ArenaTeamSlotCount; ++Slot)
+                    bHasArenaTeam |= Player->GetField(UnitField::END + ArenaTeamFieldOffset(Slot)) != 0;
+                if (bHasArenaTeam) break;
+                LoggingOut = true;
+                Client->RequestLogout();
+            }
+        }
         else if(State==EWowSessionState::WorldInGame && ArenaDisband)
         {
             auto& H=Client->PacketHandler; const auto* P=H.EntityManager.GetLocalPlayer();
             if(P)
             {
-                int32 Slot=-1; for(int32 I=0;I<3;++I) if(P->GetField(UnitField::END+0x454+I*7)==uint32(GuildNumber)) Slot=I;
-                if(Slot<0) {if(Disbanding) Result=TEXT("arena_disbanded"); if(Disbanding || Queried) break;}
+                using namespace WowQaPlayerFixtures;
+                const uint32 Id = uint32(GuildNumber);
+                int32 Slot = INDEX_NONE;
+                for (int32 I = 0; I < ArenaTeamSlotCount; ++I)
+                    if (P->GetField(UnitField::END + ArenaTeamFieldOffset(I)) == Id) Slot = I;
+                if (bArenaFounders)
+                {
+                    const int32 ExpectedSlot = ArenaFounderSlot(ArenaFounderSize);
+                    const int32 TeamField = UnitField::END + ArenaTeamFieldOffset(ExpectedSlot);
+                    if (P->Guid != Expected || (Slot != INDEX_NONE && Slot != ExpectedSlot)) break;
+                    if (Disbanding && Slot == INDEX_NONE && !P->GetField(TeamField))
+                    {
+                        UE_LOG(LogWowQaCharacter, Display, TEXT("QA_ARENA_FOUNDERS_DISBAND cleared %u %llu"), Id, Expected);
+                        Result = TEXT("arena_disbanded");
+                        break;
+                    }
+                    if (Slot != ExpectedSlot || P->GetField(TeamField + 1) != ArenaFounderSize) break;
+                }
+                if (Slot == INDEX_NONE)
+                {
+                    if (Disbanding) Result = TEXT("arena_disbanded");
+                    if (Disbanding || Queried) break;
+                }
                 else
                 {
-                    if(P->GetField(UnitField::END+0x454+Slot*7+2)!=0) break;
-                    if(!Queried) {Queried=true; const uint32 Id=uint32(GuildNumber); TArray<uint8> B; B.Append(reinterpret_cast<const uint8*>(&Id),4); Client->SendRawPacket(0x34B,B); Client->SendRawPacket(0x34D,B);}
-                    const auto* M=H.ArenaIdentities.Find(uint32(GuildNumber)); const auto* T=H.Pvp.ArenaTeams.Find(uint32(GuildNumber));
-                    if(M && T && !T->Members.IsEmpty() && !Disbanding)
+                    if (P->GetField(UnitField::END + ArenaTeamFieldOffset(Slot) + 2) != 0) break;
+                    if (!Queried)
                     {
-                        bool Safe=M->Name==GuildName; for(const auto& Member:T->Members) Safe&=Owned.Contains(Member.Guid);
-                        if(!Safe) break; Disbanding=true; const uint32 Id=uint32(GuildNumber); TArray<uint8> B; B.Append(reinterpret_cast<const uint8*>(&Id),4); Client->SendRawPacket(0x355,B);
+                        Queried = true;
+                        TArray<uint8> Body;
+                        Body.Append(reinterpret_cast<const uint8*>(&Id), 4);
+                        Client->SendRawPacket(0x34B, Body);
+                        Client->SendRawPacket(0x34D, Body);
+                    }
+                    const auto* Identity = H.ArenaIdentities.Find(Id);
+                    const auto* Team = H.Pvp.ArenaTeams.Find(Id);
+                    if (Identity && Team && !Team->Members.IsEmpty() && !Disbanding)
+                    {
+                        bool bSafe = Identity->Name == GuildName;
+                        for (const auto& Member : Team->Members) bSafe &= Owned.Contains(Member.Guid);
+                        if (bArenaFounders)
+                        {
+                            bSafe &= Identity->Size == ArenaFounderSize && Team->Size == ArenaFounderSize &&
+                                Team->Members.Num() == ExpectedFounderMembers.Num();
+                            for (const auto& Member : Team->Members)
+                            {
+                                const bool bCaptain = Member.Guid == Expected;
+                                bSafe &= ExpectedFounderMembers.Contains(Member.Guid) && IsQaCharacterName(Member.Name) &&
+                                    ((Member.Rank == 0) == bCaptain) && Member.Online == bCaptain;
+                            }
+                        }
+                        if (!bSafe) break;
+                        if (bArenaFounders)
+                        {
+                            UE_LOG(LogWowQaCharacter, Display, TEXT("QA_ARENA_FOUNDERS_DISBAND verified %u %llu %d"),
+                                Id, Expected, Team->Members.Num());
+                        }
+                        Disbanding = true;
+                        TArray<uint8> Body;
+                        Body.Append(reinterpret_cast<const uint8*>(&Id), 4);
+                        Client->SendRawPacket(0x355, Body);
                     }
                 }
             }
@@ -167,14 +288,40 @@ int32 UWowQaCharacterCommandlet::Main(const FString& Params)
             if(P)
             {
                 const uint32 Guild=P->GetField(PlayerField::GUILD_ID);
-                if(!Guild && Disbanding) {Result=TEXT("disbanded"); break;}
-                if(Guild!=uint32(GuildNumber) || P->GetField(PlayerField::GUILD_RANK)!=0) break;
+                if (!Guild && Disbanding)
+                {
+                    if (bGuildFounders)
+                    {
+                        UE_LOG(LogWowQaCharacter, Display, TEXT("QA_GUILD_FOUNDERS_DISBAND cleared %u %llu"),
+                            uint32(GuildNumber), Expected);
+                    }
+                    Result=TEXT("disbanded");
+                    break;
+                }
+                if (P->Guid != Expected || Guild != uint32(GuildNumber) || P->GetField(PlayerField::GUILD_RANK) != 0) break;
                 if(!Queried) {Queried=true; TArray<uint8> B; B.Append(reinterpret_cast<const uint8*>(&Guild),4); Client->SendRawPacket(0x54,B); Client->SendRawPacket(0x89,{});}
                 const auto* G=H.Guilds.Find(Guild);
                 if(G && !H.GuildRoster.IsEmpty() && !Disbanding)
                 {
                     bool Safe=G->Name==GuildName; for(const auto& Member:H.GuildRoster) Safe&=Owned.Contains(Member.Guid);
-                    if(!Safe) break; Disbanding=true; Client->SendRawPacket(0x8F,{});
+                    if (bGuildFounders)
+                    {
+                        Safe &= H.GuildRoster.Num() == ExpectedFounderMembers.Num();
+                        for (const auto& Member : H.GuildRoster)
+                        {
+                            Safe &= ExpectedFounderMembers.Contains(Member.Guid) &&
+                                WowQaPlayerFixtures::IsQaCharacterName(Member.Name) &&
+                                ((Member.RankId == 0) == (Member.Guid == Expected));
+                        }
+                    }
+                    if (!Safe) break;
+                    if (bGuildFounders)
+                    {
+                        UE_LOG(LogWowQaCharacter, Display, TEXT("QA_GUILD_FOUNDERS_DISBAND verified %u %llu %d"),
+                            uint32(GuildNumber), Expected, H.GuildRoster.Num());
+                    }
+                    Disbanding = true;
+                    Client->SendRawPacket(0x8F, {});
                 }
             }
         }

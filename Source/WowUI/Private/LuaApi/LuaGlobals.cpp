@@ -1,5 +1,6 @@
 #include "LuaApiRegistry.h"
 #include "../WowEditOffsets.h"
+#include <cstring>
 
 #if __has_include("lua.h")
 extern "C" {
@@ -65,42 +66,28 @@ static int L_format(lua_State* L)
 // ─── strsplit(delimiter, str, pieces) ───────────────────────────────────────────
 static int L_strsplit(lua_State* L)
 {
-    const char* delim = luaL_checkstring(L, 1);
-    const char* str = luaL_checkstring(L, 2);
-    int maxPieces = luaL_optinteger(L, 3, 0);
+    const char* Delimiters = luaL_checkstring(L, 1);
+    const char* First = luaL_checkstring(L, 2);
+    const lua_Integer Limit = luaL_optinteger(L, 3, 0);
+    int32 Count = 0;
 
-    FString Input = UTF8_TO_TCHAR(str);
-    FString Delimiter = UTF8_TO_TCHAR(delim);
-
-    TArray<FString> Parts;
-    if (Delimiter.Len() == 1)
+    // Wrath treats the first string as a set of delimiter bytes. Each match
+    // ends a piece, including adjacent delimiters and the final empty field.
+    if (*Delimiters && (Limit == 0 || Limit > 1))
     {
-        Input.ParseIntoArray(Parts, *Delimiter);
-    }
-    else
-    {
-        Parts.Add(Input);
-    }
-
-    if (maxPieces > 0 && Parts.Num() > maxPieces)
-    {
-        // Rejoin excess parts into last element
-        FString Last;
-        for (int32 i = maxPieces - 1; i < Parts.Num(); i++)
+        for (const char* Read = First; *Read; ++Read)
         {
-            if (i > maxPieces - 1) Last += Delimiter;
-            Last += Parts[i];
+            if (!std::strchr(Delimiters, *Read)) continue;
+            luaL_checkstack(L, 1, "strsplit results");
+            lua_pushlstring(L, First, Read - First);
+            First = Read + 1;
+            if (++Count == Limit - 1) break;
         }
-        Parts.SetNum(maxPieces);
-        Parts.Last() = Last;
     }
 
-    for (const FString& Part : Parts)
-    {
-        FTCHARToUTF8 Conv(*Part);
-        lua_pushstring(L, Conv.Get());
-    }
-    return Parts.Num();
+    luaL_checkstack(L, 1, "strsplit results");
+    lua_pushstring(L, First);
+    return Count + 1;
 }
 
 // ─── strtrim(str) ───────────────────────────────────────────────────────────────
@@ -251,97 +238,6 @@ static int L_getn(lua_State* L)
     luaL_checktype(L, 1, LUA_TTABLE);
     lua_pushnumber(L, luaL_getn(L, 1));
     return 1;
-}
-
-// foreach — iterate over table, calling function for each key-value pair
-static int L_foreach(lua_State* L)
-{
-    luaL_checktype(L, 1, LUA_TTABLE);
-    luaL_checktype(L, 2, LUA_TFUNCTION);
-
-    lua_pushnil(L); // first key
-    while (lua_next(L, 1) != 0) // table is at index 1
-    {
-        lua_pushvalue(L, 2); // function
-        lua_pushvalue(L, -3); // key
-        lua_pushvalue(L, -3); // value
-        lua_call(L, 2, 1); // call function(key, value)
-
-        if (!lua_isnil(L, -1))
-        {
-            // If function returns non-nil, stop iteration
-            lua_pop(L, 2); // remove value and key
-            return 1;
-        }
-        lua_pop(L, 2); // remove result and value, keep key for next iteration
-    }
-    return 0;
-}
-
-// foreachi — iterate over indexed array, calling function for each index-value pair
-static int L_foreachi(lua_State* L)
-{
-    luaL_checktype(L, 1, LUA_TTABLE);
-    luaL_checktype(L, 2, LUA_TFUNCTION);
-
-    int n = luaL_getn(L, 1);
-    for (int i = 1; i <= n; i++)
-    {
-        lua_pushvalue(L, 2); // function
-        lua_pushnumber(L, i); // index
-        lua_rawgeti(L, 1, i); // value
-        lua_call(L, 2, 1); // call function(index, value)
-
-        if (!lua_isnil(L, -1))
-        {
-            // If function returns non-nil, return it and stop
-            return 1;
-        }
-        lua_pop(L, 1); // remove result
-    }
-    return 0;
-}
-
-// unpack — unpack array elements onto the stack
-static int L_unpack(lua_State* L)
-{
-    luaL_checktype(L, 1, LUA_TTABLE);
-    int n = luaL_getn(L, 1);
-    luaL_checkstack(L, n, "table too big to unpack");
-    for (int i = 1; i <= n; i++)
-    {
-        lua_rawgeti(L, 1, i);
-    }
-    return n;
-}
-
-// select — return arguments starting from index (WoW-specific function)
-static int L_select(lua_State* L)
-{
-    int n = lua_gettop(L);
-    if (n == 0)
-    {
-        lua_pushnumber(L, 0);
-        return 1;
-    }
-
-    if (lua_isstring(L, 1) && strcmp(lua_tostring(L, 1), "#") == 0)
-    {
-        lua_pushnumber(L, n - 1);
-        return 1;
-    }
-
-    int start = static_cast<int>(luaL_checknumber(L, 1));
-    if (start < 0) start = n + start + 1; // negative indices count from end
-
-    if (start <= 0) start = 1;
-    if (start > n) return 0;
-
-    for (int i = start + 1; i <= n; i++)
-    {
-        lua_pushvalue(L, i);
-    }
-    return n - start;
 }
 
 // pairs — return iterator for table
@@ -757,10 +653,7 @@ void WowLuaApi::RegisterGlobals(lua_State* L)
     lua_register(L, "tremove", L_tremove);
     lua_register(L, "sort", L_sort);
     lua_register(L, "getn", L_getn);
-    lua_register(L, "foreach", L_foreach);
-    lua_register(L, "foreachi", L_foreachi);
-    lua_register(L, "unpack", L_unpack);
-    lua_register(L, "select", L_select);
+    // Keep the Lua 5.1 base functions for unpack ranges and negative select indices.
     lua_register(L, "pairs", L_pairs);
     lua_register(L, "ipairs", L_ipairs);
     lua_register(L, "next", L_next);
@@ -774,6 +667,10 @@ void WowLuaApi::RegisterGlobals(lua_State* L)
     {
         lua_pushcfunction(L, L_wipe);
         lua_setfield(L, -2, "wipe");
+        lua_getfield(L, -1, "foreach");
+        lua_setglobal(L, "foreach");
+        lua_getfield(L, -1, "foreachi");
+        lua_setglobal(L, "foreachi");
     }
     lua_pop(L, 1);
 
@@ -1154,8 +1051,9 @@ R"LUA(Target"
 R"LUA(d
         function pcallaliases() end
 
-        -- string.join (WoW FrameXML expects this)
+        -- Wrath exports the string helpers through the string library too.
         string.join = strjoin
+        string.split = strsplit
 
         -- Additional constants needed by FrameXML
         NONE = "NONE"

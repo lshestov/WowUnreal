@@ -1,0 +1,85 @@
+{
+  "description": "Exercise the original Arena Team and Guild menus over a real four-slot StaticPopup stack. Verify roster, bracket slot, team ID, member GUID, and guild ID before opening and confirming mutations.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and PVPTeamDetails and PVPTeamDetailsButton3 and GuildFrame and StaticPopup4 and PVPFrame_ShowDropdown",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "local q={guild=71,champion=true,calls={},saved={},order={1,2,3},teams={},occupied={}}\nQAMenu26Membership=q\nq.player=UnitName('player')\nassert(q.player and q.player~='Alris' and q.player~='Berin')\nfor slot,size in ipairs({2,3,5}) do\n    q.teams[slot]={id=70+slot,size=size,name='QA Arena '..size,members={\n        {name=q.player,guid='0x0000000000000100'},\n        {name='Alris',guid='0x0000000000000101'},\n        {name='Berin',guid='0x0000000000000102'},\n    }}\nend\nfunction q.patch(key,replacement)\n    q.saved[#q.saved+1]={key,_G[key]}\n    _G[key]=replacement\nend\nq.patch('UnitLevel',function(unit) if unit=='player' then return 80 end return 1 end)\nq.patch('GetCurrentArenaSeason',function() return 8 end)\nq.patch('GetArenaTeam',function(slot)\n    local team=q.teams[slot]\n    if not team or not team.id then return end\n    return team.name,team.size,1550,3,2,5,4,3,5,20,1500,.2,.3,.4,-1,1,1,1,-1,1,1,1\nend)\nq.patch('GetNumArenaTeamMembers',function(slot)\n    local team=q.teams[slot]\n    return team and team.id and #team.members or 0\nend)\nq.patch('GetArenaTeamRosterInfo',function(slot,index)\n    local team=q.teams[slot]\n    local row=team and team.id and team.members[q.order[index]]\n    if row then return row.name,row.name==q.player and 0 or 1,80,LOCALIZED_CLASS_NAMES_MALE.WARRIOR,1,3,2,5,4,1500 end\nend)\nq.patch('IsArenaTeamCaptain',function(slot) return q.teams[slot] and q.teams[slot].id and q.champion and 1 or nil end)\nq.patch('IdleWowArenaTeamId',function(slot) return q.teams[slot] and q.teams[slot].id end)\nq.patch('IdleWowArenaMemberGuid',function(slot,name)\n    local team=q.teams[slot]\n    if not team or not team.id then return end\n    for _,member in ipairs(team.members) do\n        if member.name==name then return member.guid end\n    end\nend)\nq.patch('IsInGuild',function() return q.guild and 1 or nil end)\nq.patch('GetGuildInfo',function(unit) if unit=='player' and q.guild then return 'QA Membership Guild','Member',4 end end)\nq.patch('IdleWowGuildId',function() return q.guild end)\nfor key, action in pairs({ArenaTeamSetLeaderByName='TEAM_PROMOTE',ArenaTeamUninviteByName='TEAM_KICK',ArenaTeamLeave='TEAM_LEAVE'}) do\n    local expected=action\n    q.patch(key,function(slot,name)\n        q.calls[#q.calls+1]={action=expected,slot=slot,id=assert(q.teams[slot].id),name=name}\n    end)\nend\nq.patch('GuildLeave',function() q.calls[#q.calls+1]={action='GUILD_LEAVE',id=q.guild} end)\nfunction q.button(action)\n    for i=1,DropDownList1.numButtons do\n        local row=_G['DropDownList1Button'..i]\n        if row:IsVisible() and row.value==action then return row end\n    end\nend\nfunction q.click(action)\n    local row=assert(q.button(action),'The original menu omitted '..action)\n    assert(row:IsEnabled()==1)\n    UIDropDownMenuButton_OnClick(row)\nend\nfunction q.team(slot)\n    if not PVPTeamDetails:IsVisible() or PVPTeamDetails.team~=slot then\n        for i=1,3 do\n            local row=_G['PVPTeam'..i]\n            if row:GetID()==slot then PVPTeam_OnClick(row); break end\n        end\n    else\n        PVPTeamDetails_Update(slot)\n    end\n    assert(PVPTeamDetails:IsVisible() and PVPTeamDetails.team==slot)\nend\nfunction q.open(action,slot)\n    if action=='GUILD_LEAVE' then\n        assert(GuildFrame:IsVisible())\n        FriendsFrame_ShowDropdown(q.player,1)\n    else\n        q.team(slot)\n        local expected=action=='TEAM_LEAVE' and q.player or 'Alris'\n        for i=1,3 do\n            if GetArenaTeamRosterInfo(slot,i)==expected then\n                local row=_G['PVPTeamDetailsButton'..i]\n                assert(row:IsVisible() and row.teamIndex==i)\n                PVPTeamDetailsButton_OnClick(row,'RightButton')\n                break\n            end\n        end\n        assert(PVPDropDown.name==expected and DropDownList1:IsVisible())\n    end\n    assert(q.button(action),'Missing '..action)\nend\nfunction q.popup(action)\n    return StaticPopup_FindVisible('CONFIRM_'..action)\nend\nfunction q.fill()\n    assert(STATICPOPUP_NUMDIALOGS==4)\n    for i=1,4 do\n        local key='QA_MENU26_MEMBERSHIP_'..i\n        StaticPopupDialogs[key]={text='Occupied confirmation '..i,button1=OKAY,timeout=0,whileDead=1}\n        q.occupied[i]=assert(StaticPopup_Show(key))\n    end\nend\nfunction q.full()\n    for i=1,4 do\n        assert(q.occupied[i]:IsVisible() and q.occupied[i].which=='QA_MENU26_MEMBERSHIP_'..i)\n    end\nend\nfunction q.empty()\n    for i=1,4 do\n        local key='QA_MENU26_MEMBERSHIP_'..i\n        StaticPopup_Hide(key)\n        StaticPopupDialogs[key]=nil\n    end\nend\nfunction q.check(action,slot)\n    q.open(action,slot)\n    q.click(action)\n    local dialog=assert(q.popup(action))\n    local label=_G[dialog:GetName()..'Text']:GetText()\n    if slot then\n        assert(dialog.data==slot)\n        if action~='TEAM_PROMOTE' then assert(label:find(q.teams[slot].name,1,true)) end\n        if action~='TEAM_LEAVE' then assert(dialog.data2=='Alris' and label:find('Alris',1,true)) end\n    else\n        assert(label:find('QA Membership Guild',1,true))\n    end\n    return dialog\nend\nq.actions={'TEAM_PROMOTE','TEAM_KICK','TEAM_LEAVE'}\nTogglePVPFrame()\nassert(PVPParentFrame:IsVisible()); PVPParentFrameTab1:Click()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "PVPFrame:IsVisible() and PVPTeam1:IsVisible() and PVPTeam1:GetID()==1 and PVPTeam2:GetID()==2 and PVPTeam3:GetID()==3",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAMenu26Membership\nq.team(1)\nq.fill()\nfor slot=1,3 do\n    for _,action in ipairs(q.actions) do\n        q.open(action,slot)\n        q.click(action)\n        assert(not q.popup(action) and #q.calls==0)\n        q.full()\n    end\nend"
+    },
+    {
+      "op": "capture",
+      "name": "01-arena-four-occupied-confirmations"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAMenu26Membership\nq.empty()\nq.check('TEAM_KICK',2)"
+    },
+    {
+      "op": "capture",
+      "name": "02-original-three-player-team-confirmation"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAMenu26Membership\nlocal dialog=assert(q.popup('TEAM_KICK'))\nq.order={1,3,2}\nq.team(3)\nStaticPopup_OnClick(dialog,1)\nlocal call=q.calls[1]\nassert(#q.calls==1 and call.action=='TEAM_KICK' and call.slot==2 and call.id==72 and call.name=='Alris',\n       'Selecting another bracket or sorting the roster changed the accepted target')\nfor slot=1,3 do\n    for _,action in ipairs(q.actions) do\n        local count=#q.calls\n        StaticPopup_OnClick(q.check(action,slot),1)\n        local accepted=q.calls[count+1]\n        local name=action~='TEAM_LEAVE' and 'Alris' or nil\n        assert(#q.calls==count+1 and accepted.action==action and accepted.slot==slot and\n               accepted.id==70+slot and accepted.name==name)\n    end\nend"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAMenu26Membership\nfor slot=1,3 do\n    for _,action in ipairs(q.actions) do\n        local count=#q.calls\n        local dialog=q.check(action,slot)\n        local team=q.teams[slot]\n        team.id=team.id+100\n        StaticPopup_OnClick(dialog,1)\n        assert(#q.calls==count and not q.popup(action),'A stale '..action..' acted on a replacement arena team')\n        team.id=team.id-100\n    end\nend"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAMenu26Membership\nlocal count=#q.calls\nq.open('TEAM_PROMOTE',1)\nq.teams[1].id=180\nq.click('TEAM_PROMOTE')\nassert(not q.popup('TEAM_PROMOTE') and #q.calls==count)\nq.teams[1].id=71\nlocal dialog=q.check('TEAM_PROMOTE',1)\nq.teams[1].members[2].guid='0x0000000000000105'\nStaticPopup_OnClick(dialog,1)\nassert(#q.calls==count and not q.popup('TEAM_PROMOTE'),'A different GUID with the same name was promoted')\ndialog=q.check('TEAM_KICK',1)\nq.champion=false\nStaticPopup_OnClick(dialog,1)\nassert(#q.calls==count and not q.popup('TEAM_KICK'),'A stale captain could remove a member')\ndialog=q.check('TEAM_LEAVE',1)\nq.teams[1].id=nil"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not QAMenu26Membership.popup('TEAM_LEAVE')",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAMenu26Membership\nassert(#q.calls==10)\nTogglePVPFrame()\nToggleFriendsPanel()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "FriendsFrame:IsVisible() and FriendsFrameTab3:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "click_frame",
+      "name": "FriendsFrameTab3",
+      "label": "open-original-guild-tab"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GuildFrame:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAMenu26Membership\nq.fill()\nq.open('GUILD_LEAVE')\nq.click('GUILD_LEAVE')\nq.full()\nassert(not q.popup('GUILD_LEAVE') and #q.calls==10)\nq.empty()\nq.check('GUILD_LEAVE')"
+    },
+    {
+      "op": "capture",
+      "name": "03-original-guild-leave-confirmation"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAMenu26Membership\nlocal dialog=assert(q.popup('GUILD_LEAVE'))\nq.guild=172\nStaticPopup_OnClick(dialog,1)\nassert(#q.calls==10 and not q.popup('GUILD_LEAVE'),'A stale confirmation left a replacement guild of the same name')\nq.open('GUILD_LEAVE')\nq.guild=173\nq.click('GUILD_LEAVE')\nassert(not q.popup('GUILD_LEAVE') and #q.calls==10)\nStaticPopup_OnClick(q.check('GUILD_LEAVE'),1)\nassert(#q.calls==11 and q.calls[11].action=='GUILD_LEAVE' and q.calls[11].id==173)\nCloseDropDownMenus()\nfor _,original in ipairs(q.saved) do _G[original[1]]=original[2] end\nprint('QA_MENU26 membership scoped arena and guild confirmations')"
+    }
+  ]
+}

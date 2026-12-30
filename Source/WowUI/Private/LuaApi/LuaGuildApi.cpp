@@ -89,6 +89,13 @@ FString Format(lua_State* L,const FString& S,const TArray<FString>& Args)
 void WowLuaApi::RegisterGuildApi(lua_State* L)
 {
     Reg(L,"IsInGuild",[](lua_State* S)->int {Flag(S,Id(GetContext(S))!=0); return 1;});
+    Reg(L, "IdleWowGuildId", [](lua_State* S) -> int
+    {
+        const uint32 GuildId = Id(GetContext(S));
+        if (!GuildId) return 0;
+        lua_pushinteger(S, GuildId);
+        return 1;
+    });
     Reg(L,"IsGuildLeader",[](lua_State* S)->int {auto* C=GetContext(S); const FString N=UTF8_TO_TCHAR(luaL_optstring(S,1,"")); const auto* H=Handler(C); bool Leader=Id(C) && Rank(C)==0; if(H && !N.IsEmpty()) {Leader=false; for(const auto& M:H->GuildRoster) if(M.Name.Equals(N,ESearchCase::IgnoreCase)) Leader=M.RankId==0;} Flag(S,Leader); return 1;});
     Reg(L, "UnitIsInMyGuild", [](lua_State* S) -> int {
         const FString Name = UTF8_TO_TCHAR(luaL_checkstring(S, 1));

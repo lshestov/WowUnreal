@@ -2,6 +2,7 @@
 #include "WowKeyBindings.h"
 #include "WowMacros.h"
 #include "WowChatColors.h"
+#include "WowEventSystem.h"
 #include "WowCombatLogUi.h"
 #include "WowMirrorTimerUi.h"
 
@@ -27,6 +28,7 @@ void WowLuaApi::RegisterAll(lua_State* L)
     RegisterGlobals(L);
     RegisterStubs(L);
     WowChatColors::RegisterLua(L);
+    FWowEventSystem::RegisterPlayerLogging(L);
     RegisterItemApi(L);
     RegisterSocketingApi(L);
     RegisterItemTextApi(L);

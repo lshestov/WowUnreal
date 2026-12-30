@@ -253,7 +253,8 @@ void FWowEventSystem::UnregisterAllEvents(int64 FrameHandle)
 void FWowEventSystem::FireChatMessage(uint8 Type, uint32 Language, uint64 SenderGuid,
 	const FString& SenderName, const FString& Message, const FString& Channel, uint32 Achievement, const FString& Flags, uint32 SenderContext)
 {
-	const FString Event = FString(TEXT("CHAT_MSG_")) + WowChatColors::GetPacketTypeName(Type);
+	const TCHAR* Kind = WowChatColors::GetPacketTypeName(Type);
+	const FString Event = FString(TEXT("CHAT_MSG_")) + Kind;
 	FString Body=Message;
 	if((Type==48 || Type==49) && Achievement)
 		if(const auto* Row=FDbcStore::Get().Achievements().Achievement(Achievement))
@@ -269,6 +270,7 @@ void FWowEventSystem::FireChatMessage(uint8 Type, uint32 Language, uint64 Sender
 #else
     const uint64 LocalGuid = 0;
 #endif
+    if (ChatLogFile) WriteChatLog(Type, Language, Kind, SenderName, Body, Display);
     const uint32 LineId = RecordChat(Type, SenderGuid, SenderContext, ChannelId, SenderName, Body, Channel, LocalGuid);
 	FireEvent(Event, {Body,SenderName,LanguageName,Display,TEXT(""),Flags,FString::FromInt(ChannelId),FString::FromInt(ChannelNumber),Channel,TEXT(""),LexToString(LineId),
         (SenderGuid & 0xF000000000000000ull) == 0 && (SenderGuid & 0xF07FFFFFFFFFFFFFull) != 0
@@ -358,6 +360,11 @@ void FWowEventSystem::FireExplorationExperience(const FString& AreaName, uint32 
 
 void FWowEventSystem::FireEvent(const FString& EventName,const TArray<FString>& Args)
 {
+    if (EventName == TEXT("PLAYER_LEAVING_WORLD"))
+    {
+        ChatLogFile.Reset();
+        CombatLogFile.Reset();
+    }
 #if HAS_LUA
     FireEventTyped(EventName,[&](lua_State* L)
     {

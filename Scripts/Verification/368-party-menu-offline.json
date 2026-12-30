@@ -1,0 +1,63 @@
+{
+  "description": "Verify that a real target clear closes the stock target menu, then exercise the stock party menu with a synthetic roster slot, leadership and focus receiver.",
+  "character": "",
+  "offlineFixture": "dwarf-warrior",
+  "steps": [
+    {
+      "op": "lua_wait",
+      "condition": "PlayerFrame and PlayerFrame:IsVisible() and TargetFrameDropDown and PartyMemberFrame1DropDown and PartyMemberFrame1DropDown.initialize and UnitPopup_OnUpdate and DropDownList1",
+      "timeout": 30
+    },
+    {
+      "op": "lua",
+      "code": "TargetUnit('player'); assert(UnitIsUnit('target','player')); ToggleDropDownMenu(1,nil,TargetFrameDropDown,'UIParent',320,500); assert(DropDownList1:IsVisible() and TargetFrameDropDown.which=='SELF'); ClearTarget(); assert(not UnitExists('target') and not DropDownList1:IsVisible(),'The stock target-change event must dismiss the target menu')"
+    },
+    {
+      "op": "lua",
+      "code": "local q={guid='0x0000000000005101',name='Alris',leader=true,focus={},saved={}}\nQAMenu26Party=q\nfunction q.patch(key, replacement)\n    q.saved[key]=_G[key]\n    _G[key]=replacement\nend\nq.patch('UnitGUID',function(unit,...) if unit=='party1' then return q.guid end return q.saved.UnitGUID(unit,...) end)\nq.patch('UnitName',function(unit,...) if unit=='party1' then return q.name end return q.saved.UnitName(unit,...) end)\nq.patch('UnitExists',function(unit,...) if unit=='party1' then return q.guid and 1 end return q.saved.UnitExists(unit,...) end)\nq.patch('UnitCanCooperate',function(a,b) if b=='party1' then return q.guid and 1 end return q.saved.UnitCanCooperate(a,b) end)\nq.patch('CheckInteractDistance',function(unit,...) if unit=='party1' then return q.guid and 1 end return q.saved.CheckInteractDistance(unit,...) end)\nq.patch('UnitIsConnected',function(unit,...) if unit=='party1' then return q.guid and 1 end return q.saved.UnitIsConnected(unit,...) end)\nq.patch('GetNumPartyMembers',function() return 1 end)\nq.patch('IsPartyLeader',function() return q.leader and 1 or nil end)\nq.patch('FocusUnit',function(unit) q.focus[#q.focus+1]=UnitGUID(unit) or 'missing' end)\nfunction q.button(value)\n    if not DropDownList1:IsVisible() or UIDROPDOWNMENU_OPEN_MENU~=PartyMemberFrame1DropDown then return end\n    for i=1,DropDownList1.numButtons do\n        local row=_G['DropDownList1Button'..i]\n        if row:IsVisible() and row.value==value then return row end\n    end\nend\nfunction q.open()\n    CloseDropDownMenus()\n    ToggleDropDownMenu(1,nil,PartyMemberFrame1DropDown,'UIParent',320,500)\n    assert(PartyMemberFrame1DropDown.which=='PARTY' and PartyMemberFrame1DropDown.unit=='party1')\nend\nfunction q.enabled(value)\n    local row=q.button(value)\n    return row and row:IsEnabled()==1\nend\nq.open()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAMenu26Party.enabled('SET_FOCUS') and QAMenu26Party.enabled('PROMOTE')",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "01-party-menu-leader"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAMenu26Party\nUIDropDownMenuButton_OnClick(assert(q.button('SET_FOCUS')))\nassert(#q.focus==1 and q.focus[1]=='0x0000000000005101','The unchanged menu must focus its original actor')\nq.open()\nq.leader=false"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAMenu26Party.button('PROMOTE') and not QAMenu26Party.enabled('PROMOTE') and not QAMenu26Party.enabled('UNINVITE') and QAMenu26Party.enabled('SET_FOCUS')",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "02-party-menu-leadership-lost"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAMenu26Party\nlocal row=assert(q.button('SET_FOCUS'))\nq.guid='0x0000000000005102'\nassert(UnitName('party1')=='Alris' and UnitGUID('party1')~=q.focus[1])\nUIDropDownMenuButton_OnClick(row)\nassert(#q.focus==1,'A stale party1 button executed on the new GUID despite the same name')"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAMenu26Party\nq.name='Berin'\nq.open()\nassert(q.enabled('SET_FOCUS'))\nq.guid=nil\nq.name=nil"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not DropDownList1:IsVisible()",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "03-party-menu-closed-after-slot-loss"
+    },
+    {
+      "op": "lua",
+      "code": "local q=QAMenu26Party\nq.guid='0x0000000000005102'\nq.name='Berin'\nq.open()\nUIDropDownMenuButton_OnClick(assert(q.button('SET_FOCUS')))\nassert(#q.focus==2 and q.focus[2]=='0x0000000000005102','A fresh menu must focus the newly bound actor')\nCloseDropDownMenus()\nfor name, original in pairs(q.saved) do _G[name]=original end\nprint('QA_MENU26 party bound GUID and current permissions')"
+    }
+  ]
+}

@@ -888,6 +888,103 @@ Windows Development 7B0D07803B3D passed 207 steps in 12 live sessions
 and 153 steps in six offline sessions. All 598 editor tests passed
 without test warnings. The FrameXML inventory is unchanged.
 
+### Charters and banner colors
+
+[364](../Scripts/Verification/364-guild-founders.json) uses the registrar
+and ten characters on distinct disposable accounts. The owner received
+turn-in result 4 with eight signatures and kept the charter. The owner
+then collected a ninth signature, logged out and opened the same item
+after login. The second turn-in returned 0. The roster contained the
+online leader and the nine offline signers. We compared the participants
+against the realm before and after registration.
+
+[365](../Scripts/Verification/365-arena-3v3.json) and
+[366](../Scripts/Verification/366-arena-5v5.json) exercise the two
+larger brackets with two and four signatures. The owner picked the
+emblem, border and three distinct colors through the registrar. The PvP
+panel and database retained the choices and roster on a second login.
+These checks cover registration, without playing a match.
+
+The tests use the isolated Queue driver to prepare, fund and remove the
+participants. Each partner has a separate world session in the test
+client. The founder modes validate the exact bracket, names, character
+IDs, ownership and roles. A partial team can only be removed when its
+actual member list matches the verified subset, including the owner.
+Successful registration requires the full roster.
+
+[367](../Scripts/Verification/367-banner-color-cancel-offline.json)
+checks the color picker shared by chat and the banner editor. Closing
+the picker with Cancel used to leave the preview changed. Each opening
+now supplies its own starting color and rollback callback. The check
+accepts a Say color, cancels an emblem change, verifies both textures
+and then accepts a second change and switches emblem designs.
+
+### Menu actions and confirmations
+
+[368](../Scripts/Verification/368-party-menu-offline.json),
+[369](../Scripts/Verification/369-guild-menu-offline.json) and
+[370](../Scripts/Verification/370-membership-menu-offline.json) run
+the original dropdowns and StaticPopup dialogs in an offline HUD with
+simulated group state and outgoing action callbacks. On the control
+build a stale party menu focused a replacement actor with the same
+name, a pending promotion targeted a different arena team and a full
+dialog stack caused a Lua error. Bind the open menu to the unit GUID.
+Recheck the guild, arena team, selected member and current permissions
+before an action or a later confirmation. Check all three brackets,
+a revoked role, a replaced roster and four occupied dialog slots.
+[335](../Scripts/Verification/335-friend-guild-menu.json) also exercises
+the guild menu with a real second account and cancels leadership transfer.
+
+### Lua result lists and player logs
+
+[371](../Scripts/Verification/371-lua-ranges-offline.json) checks
+inclusive unpack ranges and negative select indices. The previous
+wrappers returned the whole table, lost the last argument for -1 and
+accepted index zero. Preserve the Lua 5.1 implementations registered
+by the base library. Check nil holes, negative keys, empty ranges and
+the number of results.
+
+The stock /chatlog and /combatlog commands both failed at the missing
+native functions. [372](../Scripts/Verification/372-player-logging-offline.json)
+toggles the two logs independently and reloads the UI. With recording
+enabled the client appends WoWChatLog.txt and WoWCombatLog.txt in its
+Logs directory. Run [verify_player_logs.py](../Scripts/Verification/verify_player_logs.py)
+on the capture folder after exit. It compares four chat and eight combat
+records, including UTF-8 chat, falls, a critical swing, an aura and its
+dispel. The plaintext log uses zeros for absent mitigation and unquoted
+aura types. The UI continues to receive the original Lua values. The fixture
+excludes addon payloads, malformed messages and unsupported notices.
+This sample does not establish exact formatting of every combat event.
+
+[373](../Scripts/Verification/373-lua-helpers-offline.json) opens the
+standard player link menu with an empty line ID. Keeping that empty field
+lets SetItemRef see WHISPER and offer a separate conversation window.
+Check adjacent, trailing and mixed delimiters, piece limits, string.split
+and return values of the standard table iteration helpers.
+
+### Function references in XML
+
+[Audit-FrameXmlCalls.py](../Scripts/Verification/Audit-FrameXmlCalls.py)
+now records named handlers in script attributes separately from calls
+in Lua bytecode. The original interface declares 897 names in 1,223
+places. Its Lua code writes 876 of those names. Nine others are already
+in the direct-call sample. Use --script-probe and --script-log with
+[374](../Scripts/Verification/374-script-functions-offline.json) for the
+remaining twelve. Ten are functions at runtime. ApplyBarberShopStyle is
+present in the original client and missing here. The other absent name,
+CalendarViewEventFrame_OnUpdate, appears only in the original XML.
+A declaration alone does not establish that the handler runs.
+
+Windows Development BA79E7D7BDB8 passed 420 steps in 7 live sessions
+and 285 steps in 14 offline sessions. All 598 editor tests passed
+without test warnings. The stock FrameXML inventory over 2,796 files fell
+from 196 to 194 unresolved globals, with 54 method names per tested type.
+These counts include optional and inactive paths.
+
+During the arena tests the client also rejected the emitter-only gas
+cloud in Nagrand (display 22460). The arena results above cover the
+team and banner, with the creature rendering issue recorded separately.
+
 ## Remaining compatibility work
 
 Stock notifications now honor their XML font, alignment, display time and
