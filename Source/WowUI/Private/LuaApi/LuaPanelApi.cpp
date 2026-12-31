@@ -564,17 +564,13 @@ int PushGossipText(lua_State* L, bool bQuestList)
 
 int PushGossipOptions(lua_State* L)
 {
-    static constexpr const char* Types[] = {
-        "gossip", "vendor", "taxi", "trainer", "healer", "binder", "banker", "petition", "tabard", "battlemaster",
-        "auctioneer", "gossip", "gossip", "gossip", nullptr, nullptr, "gossip", "gossip", "gossip", "gossip", "gossip", nullptr
-    };
     const auto* Menu = ShownQuestMenu(WowLuaApi::GetContext(L), false);
     if (!Menu) return 0;
     luaL_checkstack(L, 2 * Menu->Options.Num(), "gossip options");
     for (const auto& Row : Menu->Options)
     {
         lua_pushstring(L, TCHAR_TO_UTF8(*Row.Text));
-        lua_pushstring(L, Row.Icon < UE_ARRAY_COUNT(Types) ? Types[Row.Icon] : nullptr);
+        lua_pushstring(L, WowQuestMenuUi::OptionType(Row.Icon));
     }
     return 2 * Menu->Options.Num();
 }
@@ -1266,6 +1262,12 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     RegisterPanel(L,"GetGossipAvailableQuests",[](lua_State* S)->int { return PushGossipQuests(S, false); });
     RegisterPanel(L,"GetGossipActiveQuests",[](lua_State* S)->int { return PushGossipQuests(S, true); });
     RegisterPanel(L,"GetGossipText",[](lua_State* S)->int { return PushGossipText(S, false); });
+    RegisterPanel(L,"ForceGossip",[](lua_State* S)->int {
+        const auto* Context = GetContext(S);
+        const auto* Menu = ShownQuestMenu(Context, false);
+        lua_pushboolean(S, Menu && Context->ConnectionManager->PacketHandler.GetForceGossip(Menu->Guid).Get(false));
+        return 1;
+    });
     RegisterPanel(L,"GetGossipOptions",PushGossipOptions);
     RegisterPanel(L,"GetNumGossipOptions",[](lua_State* S)->int {
         const auto* Menu = ShownQuestMenu(GetContext(S), false);

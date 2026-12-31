@@ -12,6 +12,15 @@
   "height": 900,
   "qaPacketFrames": [
     {
+      "name": "automaticNpcService",
+      "direction": "tx",
+      "opcode": "017C",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 16,
+      "maxBytes": 16
+    },
+    {
       "name": "visibility-command-only",
       "direction": "tx",
       "opcode": "0095",
@@ -118,15 +127,12 @@
       "timeout": 30
     },
     {
+      "op": "lua_wait",
+      "condition": "UnitName('target')=='Beka Zipwhistle'",
+      "timeout": 12
+    },
+    {
       "op": "interact"
-    },
-    {
-      "op": "wait_menu",
-      "timeout": 15
-    },
-    {
-      "op": "gossip_option",
-      "textContains": "fight in an arena"
     },
     {
       "op": "lua_wait",

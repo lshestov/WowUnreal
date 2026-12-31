@@ -1,0 +1,213 @@
+{
+  "description": "Open Alchemist Mallory and Herbalist Pomeroy on one character. Compare identically worded single service rows with opposite ForceGossip flags and no purchases.",
+  "qaClass": 8,
+  "qaLevel": 10,
+  "qaGm": false,
+  "width": 1280,
+  "height": 900,
+  "qaPosition": {
+    "map": 0,
+    "x": -9058,
+    "y": 150.6,
+    "z": 115.36,
+    "facing": 0.792
+  },
+  "qaPacketFrames": [
+    {
+      "name": "openTwice",
+      "direction": "tx",
+      "opcode": "017B",
+      "minCount": 2,
+      "maxCount": 2,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "twoInitialMenus",
+      "direction": "rx",
+      "opcode": "017D",
+      "minCount": 2,
+      "maxCount": 2
+    },
+    {
+      "name": "twoServiceChoices",
+      "direction": "tx",
+      "opcode": "017C",
+      "minCount": 2,
+      "maxCount": 2,
+      "minBytes": 16,
+      "maxBytes": 16
+    },
+    {
+      "name": "trainerLists",
+      "direction": "rx",
+      "opcode": "01B1",
+      "minCount": 2,
+      "maxCount": 2
+    },
+    {
+      "name": "noTraining",
+      "direction": "tx",
+      "opcode": "01B2",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "autoTrain",
+      "phase": "mallory",
+      "direction": "tx",
+      "opcode": "017C",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 16,
+      "maxBytes": 16
+    },
+    {
+      "name": "waitForPlayer",
+      "phase": "pomeroy",
+      "direction": "tx",
+      "opcode": "017C",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "playerChoice",
+      "phase": "train-click",
+      "direction": "tx",
+      "opcode": "017C",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 16,
+      "maxBytes": 16
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 145
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 90
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and ForceGossip()==false)"
+    },
+    {
+      "op": "select_entry",
+      "entry": 1215,
+      "timeout": 25
+    },
+    {
+      "op": "approach",
+      "range": 3.75,
+      "timeout": 25
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('target')=='Alchemist Mallory'",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "assert(not (ClassTrainerFrame and ClassTrainerFrame:IsVisible()) and ForceGossip()==false); print('QA_MOVE mallory')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ClassTrainerFrame and ClassTrainerFrame:IsVisible() and GetNumTrainerServices()>0 and ClassTrainerNameText:GetText()=='Alchemist Mallory'",
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "mallory-trainer"
+    },
+    {
+      "op": "lua",
+      "code": "CloseTrainer()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not ClassTrainerFrame:IsVisible() and not UnitExists('npc') and ForceGossip()==false",
+      "timeout": 15
+    },
+    {
+      "op": "select_entry",
+      "entry": 1218,
+      "timeout": 25
+    },
+    {
+      "op": "approach",
+      "range": 3.75,
+      "timeout": 25
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('target')=='Herbalist Pomeroy'",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "assert(not (ClassTrainerFrame and ClassTrainerFrame:IsVisible()) and ForceGossip()==false); print('QA_MOVE pomeroy')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 12
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ForceGossip()==true and GetNumGossipOptions()==1 and GetGossipText() and #GetGossipText()>0",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "local title,kind=GetGossipOptions(); assert(title=='Train me.' and kind=='trainer' and GetNumGossipActiveQuests()==0 and GetNumGossipAvailableQuests()==0 and not ClassTrainerFrame:IsVisible())"
+    },
+    {
+      "op": "capture",
+      "name": "pomeroy-offer"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE train-click')"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Train me.",
+      "click": true,
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ClassTrainerFrame and ClassTrainerFrame:IsVisible() and GetNumTrainerServices()>0 and ClassTrainerNameText:GetText()=='Herbalist Pomeroy'",
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "pomeroy-trainer"
+    },
+    {
+      "op": "lua",
+      "code": "CloseTrainer()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not ClassTrainerFrame:IsVisible() and not UnitExists('npc') and ForceGossip()==false",
+      "timeout": 15
+    }
+  ]
+}

@@ -191,6 +191,7 @@ void UWowGameUI::ShowQuestRewardDialog(const FWowQuestDetails& QuestDetails)
 
 void UWowGameUI::HideQuestDialog()
 {
+    if (ConnectionManager) ConnectionManager->PacketHandler.CancelExpectedGossipMenu();
     if (QuestDialog.IsValid())
     {
         QuestDialog->CloseDialog();
@@ -209,12 +210,25 @@ void UWowGameUI::ShowGossip(const FWowGossipMenu& Menu)
             if (Row.IsActive()) Row.Icon = WowQuestMenuUi::IsComplete(ConnectionManager->PacketHandler, Row.Id) ? 4 : 3;
     const auto* Player = ConnectionManager ? ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer() : nullptr;
     QuestDialog->ShowGossip(DisplayMenu, Player ? Player->GetLevel() : 0);
+    TryAutoSelectGossipOption(Menu.Revision);
 }
 
 void UWowGameUI::UpdateGossipGreeting(const FString& Text)
 {
     if (QuestDialog && QuestDialog->GetVisibility().IsVisible() && QuestDialog->GetCurrentQuestId() == 0)
+    {
         QuestDialog->UpdateGossipGreeting(FormatNpcText(Text, ConnectionManager));
+        if (ConnectionManager) TryAutoSelectGossipOption(ConnectionManager->PacketHandler.GossipMenu.Revision);
+    }
+}
+
+void UWowGameUI::TryAutoSelectGossipOption(uint64 Revision)
+{
+    if (!ConnectionManager || !QuestDialog || !QuestDialog->IsShowingGossip(Revision) ||
+        (WindowRoot && !WindowRoot->GetVisibility().IsVisible())) return;
+    const auto Option = ConnectionManager->PacketHandler.GetAutomaticGossipOption(
+        Revision, uint64(ConnectionManager->GetTargetGuid()), FPlatformTime::Seconds());
+    if (Option.IsSet()) OnGossipOption(Option.GetValue(), Revision);
 }
 
 void UWowGameUI::SelectGossipQuest(uint32 Id)
@@ -355,6 +369,7 @@ void UWowGameUI::CreateWidgets()
 
 void UWowGameUI::SetCinematicMode(bool bActive)
 {
+    if (bActive && ConnectionManager) ConnectionManager->PacketHandler.CancelExpectedGossipMenu();
     if (WindowRoot) WindowRoot->SetVisibility(bActive ? EVisibility::Collapsed : EVisibility::SelfHitTestInvisible);
 }
 
@@ -497,8 +512,11 @@ void UWowGameUI::OnQuestComplete(uint64 QuestGiverGuid, uint32 QuestId, int32 Re
 
 void UWowGameUI::OnQuestDecline()
 {
-    if (ConnectionManager && ConnectionManager->SendSharedQuestDecline(GetShownQuestId()))
-        NotifySharedQuestClosed();
+    if (ConnectionManager)
+    {
+        ConnectionManager->PacketHandler.CancelExpectedGossipMenu();
+        if (ConnectionManager->SendSharedQuestDecline(GetShownQuestId())) NotifySharedQuestClosed();
+    }
     UE_LOG(LogWowGameUI, Log, TEXT("Quest declined by user"));
 }
 

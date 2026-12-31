@@ -1,5 +1,5 @@
 {
-  "description": "Use Khelden Bremen's normal trainer gossip, buy Frostbolt rank 1 and cast the learned spell at a Defias Thug.",
+  "description": "Open Khelden Bremen's trainer directly, buy Frostbolt rank 1 and cast the learned spell at a Defias Thug.",
   "qaClass": 8,
   "qaLevel": 6,
   "qaGm": true,
@@ -12,7 +12,7 @@
   "width": 1280,
   "height": 900,
   "qaPacketFrames": [
-    {"name":"trainerGossipSelection","direction":"tx","opcode":"017C","minBytes":16},
+    {"name":"trainerGossipSelection","direction":"tx","opcode":"017C","minCount":1,"maxCount":1,"minBytes":16,"maxBytes":16},
     {"name":"populatedTrainerList","direction":"rx","opcode":"01B1","minBytes":24},
     {"name":"trainerBuySpell","direction":"tx","opcode":"01B2","minBytes":12,"maxBytes":12},
     {"name":"trainerBuySucceeded","direction":"rx","opcode":"01B3","minBytes":12},
@@ -28,9 +28,8 @@
     {"op":"lua_wait","condition":"GetMoney()==1000","timeout":10},
     {"op":"select_entry","entry":198,"timeout":14},
     {"op":"approach","range":3.5,"timeout":12},
+    {"op":"lua_wait","condition":"UnitName('target')=='Khelden Bremen'","timeout":12},
     {"op":"interact"},
-    {"op":"wait_menu","timeout":15},
-    {"op":"dialog_button","text":"I am interested in mage training.","click":true,"timeout":12},
     {"op":"lua_wait","condition":"ClassTrainerFrame and ClassTrainerFrame:IsVisible() and GetNumTrainerServices()>0","timeout":14},
     {"op":"lua","code":"for row=1,GetNumTrainerServices() do local name,rank,kind=GetTrainerServiceInfo(row); if name==GetSpellInfo(116) and kind=='available' and GetTrainerServiceCost(row)==95 then QAFrostboltTrainerRow=row; break end end assert(QAFrostboltTrainerRow,'Expected Frostbolt Rank 1 at the friendly trainer price of 95 copper'); ClassTrainerFrame.showSkillDetails=1; ClassTrainer_SetSelection(QAFrostboltTrainerRow); ClassTrainerFrame_Update(); local detail=ClassTrainerSkillDescription:GetText(); assert(detail and detail:find('Frost damage',1,true) and not detail:find('$',1,true),'Frostbolt details contain unexpanded variables')"},
     {"op":"capture","name":"01-available-trainer-spell"},

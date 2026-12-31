@@ -8,6 +8,7 @@
   "width": 1280,
   "height": 900,
   "qaPacketFrames": [
+    {"name":"automaticNpcService","direction":"tx","opcode":"017C","minCount":1,"maxCount":1,"minBytes":16,"maxBytes":16},
     {"name":"askedThorTaxiStatusOnce","direction":"tx","opcode":"01AA","minBytes":8,"maxBytes":8,"minCount":1,"maxCount":1},
     {"name":"firstUnknownThenKnown","direction":"rx","opcode":"01AB","minBytes":9,"maxBytes":9,"minCount":2},
     {"name":"newFlightPathNotification","direction":"rx","opcode":"01AF","minBytes":0,"maxBytes":0,"minCount":1,"maxCount":1}
@@ -28,9 +29,8 @@
     {"op":"interact"},
     {"op":"inspect_unit_overhead","entry":523,"marker":"","showName":true,"label":"thor-learned","timeout":15},
     {"op":"capture","name":"02-thor-flight-marker-cleared"},
+    {"op":"lua_wait","condition":"UnitName('target')=='Thor'","timeout":12},
     {"op":"interact"},
-    {"op":"wait_menu","timeout":12},
-    {"op":"dialog_button","text":"I need a ride.","label":"sentinel-hill-flight-map","click":true,"timeout":12},
     {"op":"lua_wait","condition":"TaxiFrame:IsVisible() and TaxiMerchant:GetText()=='Thor' and NumTaxiNodes()>0","timeout":15},
     {"op":"capture","name":"03-known-sentinel-hill-flight-map"}
   ],

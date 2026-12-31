@@ -1314,14 +1314,14 @@ separate direct cast and button-down and button-up paths.
 ### Remaining direct calls after the first login checks
 
 The same 2,796 source fragments contain 17,019 direct calls to 3,957
-names. Of the 289 globals in the first classified list, 113 still
+names. Of the 289 globals in the first classified list, 112 still
 lack functions in this HUD snapshot. Their original classifications
 are useful for choosing tests.
 
 | Original caller classification | Names |
 | --- | ---: |
 | Requires another service or feature | 72 |
-| Uses a different route in this client | 4 |
+| Uses a different route in this client | 3 |
 | Outside the current Windows sample | 25 |
 | Conditional on a specific interaction | 7 |
 | Lua callbacks | 5 |
@@ -2010,14 +2010,72 @@ PvP warning and choice of reward.
   for the reward offer. An invalid choice leaves the offer open.
   A valid choice delivers one pair of shoes. The editor checks the
   three-second manual retry boundary, a stale page and a disconnected
-  session. The live test does not drop the server response.
+  session. Check 478 exercises a missing reply.
 
 Check 465 selects Utaik's daily quest from his menu. Declining the
 offer through Lua or the button returns to the same NPC's menu with
 one request each. Closing the third offer dismisses the window
 locally. Check 466 declines a poster offer without using the object
-again. Returning to a menu requires a matching source, list revision
-and selected quest in this implementation.
+again. The page and the giver determine whether to request a fresh
+menu. See [cancelling a quest page](#cancelling-a-quest-page).
+
+### When a single NPC service opens directly
+
+The stock GossipFrame checks the number of quests and choices, the option
+type and `ForceGossip()`. The native dialog now reads the same bit
+(`0x08000000` in the creature type flags). With a known template, a
+nonempty greeting and a single free service, one right click can open
+a merchant, trainer, taxi map, arena panel or a separate confirmation.
+The native handler uses the existing submission path and menu revision.
+The first and second visits to Beka Zipwhistle in
+[472](../Scripts/Verification/472-arena-single-service.json) each send
+one 017C. Only the first needs a text request.
+
+A manual dialog stays open for quest rows, multiple options, conversation,
+a forced menu, money or confirmation text. Coded options remain disabled.
+The client will also leave the choice to the player when the creature
+flags are missing, the answer takes more than five seconds, or overlapping
+requests to the same NPC make a response ambiguous. A late reply from
+a different speaker cannot select an option on the current speaker's
+behalf. A new menu returned by a choice gets no automatic selection.
+These safeguards limit the cases in which the native dialog submits a
+choice without a click. Ordinary gossip still uses the native panel.
+
+The row texture follows the same option type returned to Lua. The local
+enUS files have separate textures for types 1 through 9. There is no
+`AuctioneerGossipIcon` in this archive set, so that row uses the
+conversation icon.
+
+### Cancelling a quest page
+
+The footer of an offer, progress page or reward page calls the same
+decline action as Lua. The same applies to Cancel and Escape in a quest
+confirmation. An NPC with the gossip flag takes precedence over the page's
+auto-launch field. The handler addresses the giver of the current page,
+even when the page arrived without a preceding menu. A quest-only NPC
+uses 0184 for a page with close-on-cancel cleared. A questgiver object
+can re-enter its normal world interaction. Automatically launched pages
+from either of these latter sources close locally. Item and shared offers
+keep their separate handling. The close button and `CloseQuest()` only
+dismiss the window or answer a pending share.
+
+- [444](../Scripts/Verification/444-solo-quest-offer.json) receives
+  Rathiel's offer directly and declines it without a second hello.
+  [481](../Scripts/Verification/481-rathiel-decline-progress.json)
+  cancels progress at the same NPC. Two Lua calls produce one 0184 and
+  one 0185 with the original active and available rows.
+- [479](../Scripts/Verification/479-utaik-cancel-progress.json) and
+  [480](../Scripts/Verification/480-utaik-cancel-reward.json) return to
+  Utaik's conversation before and after collecting the eight supplies.
+  The active row retains its completion state. Neither case claims a
+  reward. Checks 393 and 460 also return to Artie's menu after cancelling
+  the ten-gold confirmation with the mouse or Escape.
+- [478](../Scripts/Verification/478-quest-reward-request-retry.json)
+  sends Continue outside Deputy Willem's interaction distance. The server
+  sends no reward page. The button disables for three seconds and a Lua
+  retry during that interval sends nothing. Walking back and clicking
+  Continue again sends the second 018C, receives 018D and presents five
+  choices. Declining preserves all eight bandanas.
 
 ## Remaining compatibility work
 

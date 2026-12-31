@@ -60,6 +60,31 @@
       "opcode": "018D",
       "minCount": 1,
       "maxCount": 1
+    },
+    {
+      "name": "resume-verna",
+      "phase": "condition-cancel",
+      "direction": "tx",
+      "opcode": "017B",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "verna-gossip",
+      "phase": "condition-cancel",
+      "direction": "rx",
+      "opcode": "017D",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "no-reward",
+      "direction": "tx",
+      "opcode": "018E",
+      "minCount": 0,
+      "maxCount": 0
     }
   ],
   "steps": [
@@ -254,6 +279,10 @@
       "name": "03-valid-continue-reaches-reward"
     },
     {
+      "op": "lua",
+      "code": "print('QA_MOVE condition-cancel')"
+    },
+    {
       "op": "dialog_button",
       "text": "Cancel",
       "label": "close-reward-without-claim",
@@ -262,12 +291,26 @@
       "timeout": 15
     },
     {
-      "op": "wait_dialog_closed",
-      "timeout": 10
+      "op": "wait_dialog_text",
+      "text": "Poor Old Blanchy",
+      "enabled": true,
+      "timeout": 15
+    },
+    {
+      "op": "capture",
+      "name": "04-return-without-claiming"
     },
     {
       "op": "lua",
       "code": "assert(QAConditionQuest() and GetItemCount(1528)==8 and GetRewardXP()==0 and IsQuestCompletable()==nil)"
+    },
+    {
+      "op": "lua",
+      "code": "CloseGossip()"
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 10
     }
   ]
 }

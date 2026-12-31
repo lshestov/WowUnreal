@@ -624,7 +624,11 @@ bool UWowConnectionManager::SetSelectionAndUpdateMelee(int64 InTargetGuid)
         }
     }
     TargetGuid = InTargetGuid;
-    if (bTargetChanged) InvalidateDeferredItemContext();
+    if (bTargetChanged)
+    {
+        PacketHandler.CancelExpectedGossipMenu();
+        InvalidateDeferredItemContext();
+    }
     if (!WorldSocket.IsValid()) return false;
 
     const bool bUpdateAttack = bTargetChanged && State == EWowSessionState::WorldInGame;
@@ -2103,6 +2107,7 @@ void UWowConnectionManager::SendGossipHello(int64 NpcGuid)
 
     // Use CMSG_GOSSIP_HELLO — the server routes to questgiver/vendor/trainer
     // based on the NPC's flags automatically
+    PacketHandler.ExpectInitialGossipMenu(Guid, Guid == uint64(GetTargetGuid()));
     WorldSocket->SendPacket(WowOpcode::CMSG_GOSSIP_HELLO, Data);
     UE_LOG(LogWowNet, Log, TEXT("Sent CMSG_GOSSIP_HELLO for NPC %llu"), Guid);
 }

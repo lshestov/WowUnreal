@@ -66,6 +66,38 @@
       "maxCount": 1,
       "minBytes": 16,
       "maxBytes": 16
+    },
+    {
+      "name": "no-gossip-list",
+      "phase": "solo-offer",
+      "direction": "rx",
+      "opcode": "017D",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-quest-list",
+      "phase": "solo-offer",
+      "direction": "rx",
+      "opcode": "0185",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-gossip-reopen",
+      "phase": "solo-decline",
+      "direction": "tx",
+      "opcode": "017B",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-quest-reopen",
+      "phase": "solo-decline",
+      "direction": "tx",
+      "opcode": "0184",
+      "minCount": 0,
+      "maxCount": 0
     }
   ],
   "steps": [

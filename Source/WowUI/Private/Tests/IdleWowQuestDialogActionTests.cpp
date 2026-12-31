@@ -10,6 +10,8 @@
 #include "WowConnectionManager.h"
 #include "WowLuaVM.h"
 #include "WowQuestDialogActions.h"
+#include "WowOpcodes.h"
+#include "WowUpdateFields.h"
 #include "../LuaApi/LuaApiRegistry.h"
 
 namespace
@@ -126,33 +128,6 @@ bool FWowQuestDialogActionTest::RunTest(const FString&)
     PaidConfirm->SimulateClick();
     TestTrue(TEXT("Paid consent dispatches exactly the chosen reward"), Rewards.Num()==2 && Rewards.Last()==1);
 
-    FWowQuestDetails Offer;
-    Offer.QuestGiverGuid = 12;
-    Offer.QuestId = 9156;
-    Offer.Activate = 1;
-    FWowGossipMenu Menu;
-    Menu.Guid = Offer.QuestGiverGuid;
-    Menu.Revision = 8;
-    Menu.PendingQuestId = Offer.QuestId;
-    using WowQuestDialogActions::CanReturnToSourceMenu;
-    TestTrue(TEXT("A selected row matches its current source menu even when the offer carries autoLaunched"),
-        CanReturnToSourceMenu(Offer, Menu, 8, 30));
-    TestFalse(TEXT("Direct offer without visible menu provenance cannot reopen gossip"),
-        CanReturnToSourceMenu(Offer, Menu, 0, 30));
-    TestFalse(TEXT("A previous menu revision cannot reopen gossip"),
-        CanReturnToSourceMenu(Offer, Menu, 7, 30));
-    Offer.DividerGuid = 41;
-    TestFalse(TEXT("A party share cannot reopen gossip even when list provenance matches"),
-        CanReturnToSourceMenu(Offer, Menu, 8, 12));
-    Offer.DividerGuid = 0;
-    Offer.bAutoAccepted = true;
-    TestFalse(TEXT("An already accepted quest cannot reopen gossip"),
-        CanReturnToSourceMenu(Offer, Menu, 8, 30));
-    Offer.bAutoAccepted = false;
-    Menu.PendingQuestId = 9123;
-    TestFalse(TEXT("An unrelated pending row cannot reopen gossip"),
-        CanReturnToSourceMenu(Offer, Menu, 8, 30));
-
     double RetryAt = 0.0;
     TestTrue(TEXT("Progress requests suppress repeated input but permit a later manual retry"),
         WowQuestDialogActions::TryBeginProgressRequest(10.0, RetryAt) &&
@@ -162,6 +137,85 @@ bool FWowQuestDialogActionTest::RunTest(const FString&)
     RetryAt = 0.0;
     TestTrue(TEXT("A newly opened progress page is immediately eligible"),
         WowQuestDialogActions::TryBeginProgressRequest(13.01, RetryAt));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowQuestReturnTest, "WowUnreal.Hud.QuestGiverReturn",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowQuestReturnTest::RunTest(const FString&)
+{
+    const TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    auto& Handler = Connection->PacketHandler;
+    auto& Quest = Handler.QuestDetails;
+    constexpr uint64 Npc = 0xF130000337000012ULL;
+    constexpr uint64 Board = 0xF110000001000013ULL;
+    constexpr uint64 Item = 0x4000000000000014ULL;
+    constexpr uint64 Player = 12;
+    Handler.EntityManager.LocalPlayerGuid = Player;
+    Handler.EntityManager.PromoteToTyped(Player, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
+    Handler.EntityManager.PromoteToTyped(Item, WowTypeMask::OBJECT | WowTypeMask::ITEM);
+    auto& Object = Handler.EntityManager.PromoteToTyped(Board, WowTypeMask::OBJECT | WowTypeMask::GAMEOBJECT);
+    Object.SetField(GameObjectField::BYTES_1, uint32(WowGameObjectType::QUESTGIVER) << 8);
+    auto& Unit = Handler.EntityManager.PromoteToTyped(Npc, WowTypeMask::OBJECT | WowTypeMask::UNIT);
+    Unit.SetField(UnitField::NPC_FLAGS, WowNpcFlags::GOSSIP | WowNpcFlags::QUESTGIVER);
+    TArray<uint32> Messages;
+    TArray<uint8> Expected;
+    const uint64 NpcGuid = Npc;
+    Expected.Append(reinterpret_cast<const uint8*>(&NpcGuid), sizeof(NpcGuid));
+    Handler.OnSendPacket.BindLambda([&](uint32 Op, const TArray<uint8>& Bytes)
+    {
+        TestTrue(TEXT("Return addresses the original giver"), Expected == Bytes);
+        Messages.Add(Op);
+    });
+    TArray<uint64> Uses;
+    Handler.OnReopenQuestObject.BindLambda([&](const FWowEntity& Target) { Uses.Add(Target.Guid); });
+
+    Quest.QuestId = 18;
+    Quest.QuestGiverGuid = Npc;
+    Quest.Activate = 1;
+    TestTrue(TEXT("A direct NPC page resumes gossip before considering autoLaunched"),
+        Handler.ReopenQuestGiver() && Messages.Num() == 1 && Messages.Last() == 0x017B);
+    Unit.SetField(UnitField::NPC_FLAGS, WowNpcFlags::QUESTGIVER);
+    TestFalse(TEXT("The same page closes locally on a quest-only NPC"), Handler.ReopenQuestGiver());
+
+    const auto Progress = [&](uint32 CloseOnCancel)
+    {
+        TArray<uint8> Body = Expected;
+        const auto Write = [&](uint32 Value) { Body.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value)); };
+        Write(18);
+        Body.AddZeroed(2 + 8); // title, description, emote pair
+        Write(CloseOnCancel);
+        Body.AddZeroed(16); // flags, party size, money, item count
+        for (int32 Index = 0; Index < 4; ++Index) Write(1);
+        Handler.HandlePacket(WowOpcode::SMSG_QUESTGIVER_REQUEST_ITEMS, Body);
+    };
+    Progress(1);
+    TestTrue(TEXT("Progress close-on-cancel is retained"),
+        Quest.RequestedItems.IsSet() && Quest.Activate && !Handler.ReopenQuestGiver());
+    Progress(0);
+    TestTrue(TEXT("A non-launched progress page reopens the ordinary quest list"),
+        !Quest.Activate && Handler.ReopenQuestGiver() && Messages.Num() == 2 && Messages.Last() == 0x0184);
+
+    Quest.QuestGiverGuid = Board;
+    TestTrue(TEXT("A board uses the world interaction path"),
+        Handler.ReopenQuestGiver() && Uses.Num() == 1 && Uses.Last() == Board);
+    Quest.Activate = 1;
+    TestFalse(TEXT("An auto-launched board does not fire twice"), Handler.ReopenQuestGiver());
+    Quest.Activate = 0;
+    for (uint64 Source : {Item, Player, uint64(0), uint64(999)})
+    {
+        Quest.QuestGiverGuid = Source;
+        TestFalse(TEXT("Items, players and missing sources never send a hello"), Handler.ReopenQuestGiver());
+    }
+    Quest.QuestGiverGuid = Player;
+    Quest.DividerGuid = 41;
+    TestFalse(TEXT("A party share is handled separately"), Handler.ReopenQuestGiver());
+    Quest.QuestGiverGuid = Npc;
+    Quest.DividerGuid = 0;
+    Quest.bAutoAccepted = true;
+    TestFalse(TEXT("Already accepted offers stay closed"), Handler.ReopenQuestGiver());
+    TestTrue(TEXT("Only the expected returns were dispatched"), Messages.Num() == 2 && Uses.Num() == 1);
     return true;
 }
 #endif

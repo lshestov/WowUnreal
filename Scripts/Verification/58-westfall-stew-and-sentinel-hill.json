@@ -8,6 +8,13 @@
   "height": 720,
   "qaVerifyQuestReward": 36,
   "networkTrace": true,
+  "qaPacketFrames": [
+    {"name":"oneRecipeClaim","direction":"tx","opcode":"018E","minCount":1,"maxCount":1,"minBytes":16,"maxBytes":16},
+    {"name":"recipeDelivered","direction":"rx","opcode":"0191","minCount":1,"maxCount":1},
+    {"name":"learnSentinelHill","direction":"rx","opcode":"01AF","minCount":1,"maxCount":1,"minBytes":0,"maxBytes":0},
+    {"name":"openTaxiService","direction":"tx","opcode":"017C","minCount":1,"maxCount":1,"minBytes":16,"maxBytes":16},
+    {"name":"receiveTaxiMap","direction":"rx","opcode":"01A9","minCount":1,"maxCount":1}
+  ],
   "steps": [
     {"op": "wait_world", "timeout": 130},
     {"op": "wait_floor", "timeout": 45},
@@ -166,9 +173,8 @@
     {"op": "approach", "range": 3.8, "timeout": 15},
     {"op": "interact"},
     {"op": "wait", "seconds": 1},
+    {"op": "lua_wait", "condition": "UnitName('target')=='Thor'", "timeout": 12},
     {"op": "interact"},
-    {"op": "wait_menu", "timeout": 12},
-    {"op": "dialog_button", "text": "I need a ride.", "label": "sentinel-hill-flight-map", "click": true, "timeout": 12},
     {"op": "lua_wait", "condition": "TaxiFrame:IsVisible()", "timeout": 14},
     {"op": "wait_dialog_closed", "timeout": 12},
     {"op": "lua", "code": "local here,city; for i=1,NumTaxiNodes() do local t,n=TaxiNodeGetType(i),TaxiNodeName(i); local x,y=TaxiNodePosition(i); if t=='CURRENT' and n:find('Sentinel Hill',1,true) then assert(math.abs(x-0.390036)<0.002 and math.abs(y-0.204886)<0.002); here=i elseif t=='REACHABLE' and n:find('Stormwind',1,true) then print('Thor flight to Stormwind',TaxiNodeCost(i),x,y); assert(math.abs(x-0.409038)<0.002 and math.abs(y-0.266994)<0.002 and GetNumRoutes(i)==1 and TaxiNodeCost(i)==104); city=i end end; assert(here and city and TaxiMerchant:GetText()=='Thor'); assert((TaxiMap:GetTexture() or ''):lower():find('taximap0',1,true))"},

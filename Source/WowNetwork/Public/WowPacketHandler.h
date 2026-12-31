@@ -664,6 +664,13 @@ public:
     void UpdateAreaSpiritHealer();
     void ResetAreaSpiritHealer();
     void CloseGossip();
+    bool ReopenQuestGiver();
+    DECLARE_DELEGATE_OneParam(FOnReopenQuestObject, const FWowEntity&);
+    FOnReopenQuestObject OnReopenQuestObject;
+    void ExpectInitialGossipMenu(uint64 Guid, bool bSelected = true);
+    void CancelExpectedGossipMenu();
+    TOptional<bool> GetForceGossip(uint64 Guid) const;
+    TOptional<uint32> GetAutomaticGossipOption(uint64 Revision, uint64 SelectedGuid, double NowSeconds) const;
     const FWowGossipQuest* ClaimGossipQuestSelection(uint64 Revision, uint32 QuestId, double NowSeconds);
 
     void RequestLetterText(uint64 Guid);
@@ -1259,6 +1266,14 @@ public:
 
 private:
     uint64 GossipMenuRevision = 0;
+    uint64 InitialGossipGuid = 0;
+    struct FPendingGossipHello
+    {
+        int32 Count = 0;
+        double Deadline = 0.0;
+    };
+    TMap<uint64, FPendingGossipHello> PendingGossipHellos;
+    double ConsumeGossipHello(uint64 Guid);
     uint32 CinematicSequence = 0;
     uint64 CinematicRevision = 0;
     int32 NextCinematicSegment = 0;

@@ -52,6 +52,67 @@ bool ReadRewards(FPacketReader& R, FWowQuestDetails& Quest, bool bOffer)
 }
 }
 
+void FWowPacketHandler::ExpectInitialGossipMenu(uint64 Guid, bool bSelected)
+{
+    CancelExpectedGossipMenu();
+    if (!Guid) return;
+
+    // 017D has no request id. Overlapping hellos to the same NPC cannot safely
+    // authorize either response. Keep track even if the player closed the UI.
+    const double Now = FPlatformTime::Seconds();
+    for (auto It = PendingGossipHellos.CreateIterator(); It; ++It)
+        if (It.Value().Deadline <= Now) It.RemoveCurrent();
+    auto& Pending = PendingGossipHellos.FindOrAdd(Guid);
+    Pending.Deadline = Now + 5.0;
+    ++Pending.Count;
+    if (bSelected && Pending.Count == 1) InitialGossipGuid = Guid;
+}
+
+void FWowPacketHandler::CancelExpectedGossipMenu()
+{
+    InitialGossipGuid = 0;
+    GossipMenu.AutoSelectDeadline = 0.0;
+}
+
+double FWowPacketHandler::ConsumeGossipHello(uint64 Guid)
+{
+    double Deadline = 0.0;
+    if (auto* Pending = PendingGossipHellos.Find(Guid))
+    {
+        if (Guid == InitialGossipGuid && Pending->Count == 1) Deadline = Pending->Deadline;
+        if (--Pending->Count == 0) PendingGossipHellos.Remove(Guid);
+    }
+    // An older reply for another speaker cannot consume the player's newer click.
+    if (Guid == InitialGossipGuid) InitialGossipGuid = 0;
+    GossipMenu.AutoSelectDeadline = 0.0;
+    return Deadline;
+}
+
+TOptional<bool> FWowPacketHandler::GetForceGossip(uint64 Guid) const
+{
+    const auto* Unit = EntityManager.Find(Guid);
+    if (!Unit || !Unit->IsUnit() || Unit->IsPlayer()) return {};
+    const auto* Creature = CreatureQueryDetails.Find(Unit->Entry);
+    if (!Creature) return {};
+
+    constexpr uint32 ForceGossipFlag = 0x08000000;
+    return TOptional<bool>((Creature->TypeFlags & ForceGossipFlag) != 0);
+}
+
+TOptional<uint32> FWowPacketHandler::GetAutomaticGossipOption(uint64 Revision, uint64 SelectedGuid, double NowSeconds) const
+{
+    const auto& Menu = GossipMenu;
+    if (!Menu.CanSelectRow(Revision, NowSeconds) || Menu.Guid != SelectedGuid || Menu.bQuestList ||
+        Menu.AutoSelectDeadline <= NowSeconds || !Menu.Quests.IsEmpty() || Menu.Options.Num() != 1 ||
+        !Menu.TextId || Menu.Greeting.IsEmpty() || GetForceGossip(Menu.Guid).Get(true))
+        return {};
+
+    const auto& Option = Menu.Options[0];
+    // Build 12340 treats icons 1-10 as services. Other icons are conversation or reserved.
+    if (Option.Icon < 1 || Option.Icon > 10 || Option.bCoded || Option.RequiresConfirmation()) return {};
+    return TOptional<uint32>(Option.Id);
+}
+
 void FWowPacketHandler::HandleGossipMessage(FPacketReader& R)
 {
     if (!R.CanRead(20)) return;
@@ -67,6 +128,10 @@ void FWowPacketHandler::HandleGossipMessage(FPacketReader& R)
         Option.Text=R.ReadCString(); Option.Confirmation=R.ReadCString(); Menu.Options.Add(MoveTemp(Option));
     }
     if (!R.CanRead(4) || !ReadQuests(R,R.ReadU32(),Menu.Quests)) return;
+    // A cold creature template leaves this opening manual, even if its flags arrive later.
+    const double Deadline = ConsumeGossipHello(Menu.Guid);
+    if (!R.Remaining() && Deadline > 0.0 && !GetForceGossip(Menu.Guid).Get(true))
+        Menu.AutoSelectDeadline = Deadline;
     PendingBinderGuid=0;
     bShowBinderConfirmation=false;
     ClosePetitionRegistrar();
@@ -121,6 +186,7 @@ EWowGossipSelectionResult FWowPacketHandler::SubmitGossipOption(uint64 Revision,
     // Build 12340 consumes the choices after 017C. A paid service may not
     // return a fresh menu, so this revision must never submit another choice.
     GossipMenu.bSelectionSubmitted = true;
+    CancelExpectedGossipMenu();
     GossipMenu.ClearQuestSelection();
     ExpectPetitionRegistrarFromGossip(GossipMenu.Guid);
     GossipMenu.Options.Reset();
@@ -136,6 +202,8 @@ void FWowPacketHandler::ResetGossipState()
     PendingTaxiNodeStatus.Reset();
     CloseTrainer();
     UnlearnedTrainerSpells.Reset();
+    PendingGossipHellos.Reset();
+    CancelExpectedGossipMenu();
     GossipMenu = FWowGossipMenu();
     QuestDetails = {};
     PendingBinderGuid=0;
@@ -239,6 +307,7 @@ void FWowPacketHandler::HandleNpcTextUpdate(FPacketReader& R)
 void FWowPacketHandler::HandleGossipComplete(FPacketReader& R)
 {
     if (R.Remaining()) return;
+    CancelExpectedGossipMenu();
     GossipMenu = {};
     if (QuestDetails.GetSharingPlayer(EntityManager.LocalPlayerGuid)) QuestDetails = {};
     OnGossipClosed.Broadcast();
@@ -246,6 +315,7 @@ void FWowPacketHandler::HandleGossipComplete(FPacketReader& R)
 
 void FWowPacketHandler::CloseGossip()
 {
+    CancelExpectedGossipMenu();
     SpiritHealerGuid = 0;
     if (!GossipMenu.Guid) return;
     GossipMenu = FWowGossipMenu();
@@ -261,6 +331,33 @@ void FWowPacketHandler::HandleBinderConfirm(FPacketReader& R)
     bShowBinderConfirmation=true;
 }
 
+bool FWowPacketHandler::ReopenQuestGiver()
+{
+    const uint64 Guid = QuestDetails.QuestGiverGuid;
+    if (!Guid || !QuestDetails.QuestId || QuestDetails.bAutoAccepted ||
+        QuestDetails.GetSharingPlayer(EntityManager.LocalPlayerGuid)) return false;
+
+    const auto* Source = EntityManager.Find(Guid);
+    if (!Source || Source->IsPlayer() || Source->IsItem()) return false;
+    // 12340 checks NPC_FLAG_GOSSIP before the page's autoLaunched flag.
+    const bool bGossip = Source->IsUnit() && (Source->GetField(UnitField::NPC_FLAGS) & WowNpcFlags::GOSSIP);
+    if (!bGossip && QuestDetails.Activate) return false;
+    if (Source->IsGameObject())
+    {
+        const auto* Object = EntityManager.FindGameObject(Guid);
+        if (!Object || Object->GetGameObjectType() != WowGameObjectType::QUESTGIVER) return false;
+        return OnReopenQuestObject.ExecuteIfBound(*Object);
+    }
+    if (!Source->IsUnit() || !OnSendPacket.IsBound()) return false;
+
+    // A return to a conversation is not a new right click on a service.
+    if (bGossip) ExpectInitialGossipMenu(Guid, false);
+    TArray<uint8> Data;
+    Data.Append(reinterpret_cast<const uint8*>(&Guid), sizeof(Guid));
+    OnSendPacket.Execute(bGossip ? WowOpcode::CMSG_GOSSIP_HELLO : WowOpcode::CMSG_QUESTGIVER_HELLO, Data);
+    return true;
+}
+
 void FWowPacketHandler::HandleQuestgiverQuestList(FPacketReader& R)
 {
     if (!R.CanRead(9)) return;
@@ -271,6 +368,7 @@ void FWowPacketHandler::HandleQuestgiverQuestList(FPacketReader& R)
     if (Emote.Id) Menu.Emotes.Add(Emote);
     const uint8 Count=R.ReadU8();
     if (!ReadQuests(R,Count,Menu.Quests) || R.Remaining()) return;
+    ConsumeGossipHello(Menu.Guid);
     Menu.Revision = ++GossipMenuRevision;
     GossipMenu=MoveTemp(Menu);
     UE_LOG(LogWowInteraction,Log,TEXT("QuestList: guid=%llu quests=%d"),GossipMenu.Guid,GossipMenu.Quests.Num());
@@ -295,6 +393,7 @@ void FWowPacketHandler::HandleQuestgiverQuestDetails(FPacketReader& R)
         const uint32 Id=R.ReadU32(), Delay=R.ReadU32();
         if (Id) Quest.Emotes.Add({Delay,Id});
     }
+    ConsumeGossipHello(Quest.QuestGiverGuid);
     QuestDetails=MoveTemp(Quest);
     UE_LOG(LogWowInteraction,Log,TEXT("QuestDetails: id=%u title=%s choices=%d"),QuestDetails.QuestId,*QuestDetails.Title,QuestDetails.ChoiceRewards.Num());
     OnQuestDialog.Broadcast(QuestDetails);
@@ -326,7 +425,7 @@ void FWowPacketHandler::HandleQuestgiverRequestItems(FPacketReader& R)
     if (!Quest.QuestGiverGuid || !Quest.QuestId || !R.CanRead(28)) return;
     const FWowDialogEmote Emote{R.ReadU32(),R.ReadU32()};
     if (Emote.Id) Quest.Emotes.Add(Emote);
-    R.ReadU32(); // close-on-cancel
+    Quest.Activate = R.ReadU32() != 0; // 018B carries close-on-cancel as a uint32.
     Quest.Flags=R.ReadU32(); Quest.SuggestedPlayers=R.ReadU32();
     auto& Request = Quest.RequestedItems.Emplace();
     Request.Money = R.ReadU32();
@@ -346,6 +445,7 @@ void FWowPacketHandler::HandleQuestgiverRequestItems(FPacketReader& R)
         if (!Flag) Request.bCanComplete = false;
     }
     UE_LOG(LogWowInteraction, Log, TEXT("QuestRequestItems: id=%u items=%u canComplete=%d"), Quest.QuestId, Count, Request.bCanComplete);
+    ConsumeGossipHello(Quest.QuestGiverGuid);
     QuestDetails = MoveTemp(Quest);
     OnQuestDialog.Broadcast(QuestDetails);
 }
@@ -365,6 +465,7 @@ void FWowPacketHandler::HandleQuestgiverOfferReward(FPacketReader& R)
         if (Emote.Id) Quest.Emotes.Add(Emote);
     }
     if (!ReadRewards(R,Quest,true) || R.Remaining()) return;
+    ConsumeGossipHello(Quest.QuestGiverGuid);
     QuestDetails=MoveTemp(Quest);
     UE_LOG(LogWowInteraction,Log,TEXT("QuestReward: id=%u choices=%d"),QuestDetails.QuestId,QuestDetails.ChoiceRewards.Num());
     OnQuestRewardDialog.Broadcast(QuestDetails);

@@ -1,5 +1,30 @@
 # World rendering, movement and interface checks
 
+## NPC service and confirmation checks
+
+Start with a temporary character and no accepted quests at the NPC.
+Use the same control and compare the following pairs on Windows.
+
+| Interaction | Immediate service | Explicit choice |
+| --- | --- | --- |
+| [Training](../Scripts/Verification/473-trainer-service-flags.json) | Alchemist Mallory | Herbalist Pomeroy |
+| Home location | [Aelerya](../Scripts/Verification/474-automatic-binder-cancel.json) | [Remi Dodoso](../Scripts/Verification/475-forced-binder-cancel.json) |
+| Merchant | [Hegnar Swiftaxe](../Scripts/Verification/476-hegnar-automatic-vendor.json) | [Sraaz](../Scripts/Verification/477-sraaz-manual-vendor.json) |
+
+For a forced menu, check the service icon and the absence of 017C until
+the row is clicked. For an automatic menu, check one 017C and the
+corresponding service reply. Both innkeepers still require confirmation.
+Cancel and verify that no 01B5 was sent and the player's home stayed the
+same. Run the innkeeper pair outside Hallow's End, when the seasonal
+option would add another row. Sraaz patrols the Great Forge.
+
+Keep the first visit to an unknown flight master separate from the
+second interaction. For Thor, 01AF and 01AB are followed by an empty
+017D. His next menu offers the taxi map. Check 112 also verifies the
+absence of the green marker after reconnecting. Check 128 declines one
+spirit healer confirmation, requests another and accepts once. The
+server receives a single 021C.
+
 ## Player transformation and instant casts
 
 Use temporary characters for [301](../Scripts/Verification/301-winter-veil-snowman.json)

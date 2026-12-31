@@ -452,6 +452,7 @@ struct FWowGossipMenu
     TArray<FWowDialogEmote> Emotes;
     TArray<FWowGossipOption> Options;
     TArray<FWowGossipQuest> Quests;
+    double AutoSelectDeadline = 0.0;
 
     bool CanSelectRow(uint64 ExpectedRevision, double NowSeconds) const
     {

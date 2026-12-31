@@ -10,6 +10,7 @@
 #include "Widgets/Text/STextBlock.h"
 #include "WowConnectionManager.h"
 #include "WowLuaVM.h"
+#include "WowQuestMenuUi.h"
 #include "WowUpdateFields.h"
 #include "../LuaApi/LuaApiRegistry.h"
 
@@ -35,7 +36,7 @@ TArray<uint8> QuestMenuPacket(const FWowGossipMenu& Menu)
     else
     {
         Write(Menu.MenuId);
-        Write(uint32(0));
+        Write(Menu.TextId);
         Write(uint32(Menu.Options.Num()));
         for (const auto& Row : Menu.Options)
         {
@@ -278,6 +279,205 @@ bool FWowQuestMenuAccessTest::RunTest(const FString&)
         Handler.SubmitGossipOption(Handler.GossipMenu.Revision, 21, true) == EWowGossipSelectionResult::Rejected &&
         !Handler.ClaimGossipQuestSelection(Handler.GossipMenu.Revision, 9156, SelectionTime) &&
         Selections.Num() == 3 && Selections.Last() == PaidBytes);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowAutomaticGossipTest, "WowUnreal.Hud.AutomaticGossip",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowAutomaticGossipTest::RunTest(const FString&)
+{
+    const TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    auto& Handler = Connection->PacketHandler;
+    FWowGossipMenu Packet;
+    Packet.Guid = 0xF130004DC7000021ULL;
+    Packet.MenuId = 8218;
+    Packet.Options = {{0, 9, false, 0, TEXT("I would like to fight in an arena."), FString()}};
+    auto& Unit = Handler.EntityManager.PromoteToTyped(Packet.Guid, WowTypeMask::OBJECT | WowTypeMask::UNIT);
+    Unit.Entry = 19911;
+    const auto Receive = [&]
+    {
+        Handler.HandlePacket(Packet.bQuestList ? WowOpcode::SMSG_QUESTGIVER_QUEST_LIST : WowOpcode::SMSG_GOSSIP_MESSAGE,
+            QuestMenuPacket(Packet));
+    };
+    const auto Open = [&]
+    {
+        Handler.ExpectInitialGossipMenu(Packet.Guid);
+        Receive();
+    };
+    const auto Automatic = [&](uint64 Guid)
+    {
+        return Handler.GetAutomaticGossipOption(Handler.GossipMenu.Revision, Guid, FPlatformTime::Seconds());
+    };
+    const auto AutomaticForNpc = [&] { return Automatic(Packet.Guid); };
+    const auto GreetingReply = [&](bool bEmpty = false)
+    {
+        TArray<uint8> Greeting;
+        const auto Write = [&](auto Value) { Greeting.Append(reinterpret_cast<const uint8*>(&Value), sizeof(Value)); };
+        Write(Packet.TextId);
+        for (int32 Row = 0; Row < 8; ++Row)
+        {
+            Write(Row == 0 ? 1.f : 0.f);
+            if (!bEmpty && Row == 0) Greeting.Add('A');
+            Greeting.Add(0);
+            Greeting.Add(0);
+            for (int32 Field = 0; Field < 7; ++Field) Write(uint32(0));
+        }
+        Handler.HandlePacket(WowOpcode::SMSG_NPC_TEXT_UPDATE, Greeting);
+    };
+    Packet.TextId = 498;
+    GreetingReply();
+
+    FWowLuaVM Lua;
+    if (!TestTrue(TEXT("Initialize Lua"), Lua.Initialize())) return false;
+    FWowLuaContext Context;
+    Context.ConnectionManager = Connection.Get();
+    Context.EntityManager = &Handler.EntityManager;
+    WowLuaApi::SetContext(Lua.GetState(), &Context);
+    ON_SCOPE_EXIT { WowLuaApi::ClearContext(Lua.GetState()); };
+    TestTrue(TEXT("ForceGossip returns one false boolean with no open menu"),
+        Lua.ExecuteString(TEXT("assert(select('#',ForceGossip())==1 and ForceGossip()==false)")));
+
+    Open();
+    TestFalse(TEXT("Unknown creature type flags leave a manually usable menu"), AutomaticForNpc().IsSet());
+    auto& Creature = Handler.CreatureQueryDetails.Add(Unit.Entry);
+    TestFalse(TEXT("Loading flags does not automatically select an already visible menu"), AutomaticForNpc().IsSet());
+
+    Creature.TypeFlags = 0x08000000;
+    Open();
+    Context.ShownQuestMenuRevision = Handler.GossipMenu.Revision;
+    TestTrue(TEXT("A forced single option is reported to Lua and left for manual selection"),
+        Lua.ExecuteString(TEXT("assert(ForceGossip()==true and GetNumGossipOptions()==1)")) &&
+        !AutomaticForNpc().IsSet());
+
+    Creature.TypeFlags = 0;
+    Open();
+    TestEqual(TEXT("A loaded greeting authorizes a fresh service"), AutomaticForNpc().Get(MAX_uint32), 0u);
+    for (uint8 Icon = 1; Icon <= 10; ++Icon)
+    {
+        Packet.Options[0].Icon = Icon;
+        Open();
+        TestTrue(TEXT("All service types are eligible"), AutomaticForNpc().IsSet());
+    }
+    Packet.Options[0].Icon = 9;
+    TestTrue(TEXT("Service rows use FrameXML texture names and fall back for absent icons"),
+        WowQuestMenuUi::OptionIconPath(1) == TEXT("Interface\\GossipFrame\\vendorGossipIcon") &&
+        WowQuestMenuUi::OptionIconPath(3) == TEXT("Interface\\GossipFrame\\trainerGossipIcon") &&
+        WowQuestMenuUi::OptionIconPath(5) == TEXT("Interface\\GossipFrame\\binderGossipIcon") &&
+        WowQuestMenuUi::OptionIconPath(10) == WowQuestMenuUi::OptionIconPath(0) &&
+        WowQuestMenuUi::OptionIconPath(255) == WowQuestMenuUi::OptionIconPath(0));
+    Packet.Options[0].Money = 5000;
+    Open();
+    TestFalse(TEXT("A paid option is never automatic"), AutomaticForNpc().IsSet());
+    Packet.Options[0].Money = 0;
+    Packet.Options[0].Confirmation = TEXT("Are you sure?");
+    Open();
+    TestFalse(TEXT("A free option with a confirmation is never automatic"), AutomaticForNpc().IsSet());
+    Packet.Options[0].Confirmation.Reset();
+    Packet.Options[0].bCoded = true;
+    Open();
+    TestFalse(TEXT("A coded option is never automatic"), AutomaticForNpc().IsSet());
+    Packet.Options[0].bCoded = false;
+    Packet.Options[0].Icon = 0;
+    Open();
+    TestFalse(TEXT("An ordinary conversation is never automatic"), AutomaticForNpc().IsSet());
+    Packet.Options[0].Icon = 14;
+    Open();
+    TestFalse(TEXT("A reserved icon is never automatic"), AutomaticForNpc().IsSet());
+    Packet.Options[0].Icon = 9;
+    Packet.Options.Add({1, 3, false, 0, TEXT("Train me."), FString()});
+    Open();
+    TestFalse(TEXT("Several services require a choice"), AutomaticForNpc().IsSet());
+    Packet.Options.Pop();
+    Packet.Quests.Add({123, 2, 0, 14, false, TEXT("An available quest")});
+    Open();
+    TestFalse(TEXT("An available quest keeps the menu"), AutomaticForNpc().IsSet());
+    Packet.Quests[0].Icon = 3;
+    Open();
+    TestFalse(TEXT("An active quest keeps the menu"), AutomaticForNpc().IsSet());
+    Packet.Quests.Reset();
+    Packet.bQuestList = true;
+    Open();
+    Packet.bQuestList = false;
+    Receive();
+    TestFalse(TEXT("A quest list consumes the opening response"), AutomaticForNpc().IsSet());
+
+    Packet.TextId = 0;
+    Open();
+    TestFalse(TEXT("A missing greeting id does not authorize an automatic choice"), AutomaticForNpc().IsSet());
+    Packet.TextId = 499;
+    Open();
+    GreetingReply(true);
+    TestFalse(TEXT("An all-empty NPC text reply is not a greeting"), AutomaticForNpc().IsSet());
+
+    Packet.TextId = 500;
+    Open();
+    const uint64 Revision = Handler.GossipMenu.Revision;
+    TestFalse(TEXT("The initial menu waits for its greeting text"), AutomaticForNpc().IsSet());
+    GreetingReply();
+    TestTrue(TEXT("Known unforced service selects row zero only while the same NPC and revision are current"),
+        AutomaticForNpc().Get(MAX_uint32) == 0 && !Automatic(1).IsSet() &&
+        !Handler.GetAutomaticGossipOption(Revision - 1, Packet.Guid, FPlatformTime::Seconds()).IsSet() &&
+        !Handler.GetAutomaticGossipOption(Revision, Packet.Guid, Handler.GossipMenu.AutoSelectDeadline + 1.0).IsSet());
+
+    TArray<TArray<uint8>> Selections;
+    Handler.OnSendPacket.BindLambda([&](uint32 Opcode, const TArray<uint8>& Bytes)
+    {
+        if (Opcode == WowOpcode::CMSG_GOSSIP_SELECT_OPTION)
+        {
+            Selections.Add(Bytes);
+            if (Selections.Num() == 1) Receive(); // The server immediately sends another menu.
+        }
+    });
+    TestTrue(TEXT("The common gateway sends once and lets the replacement menu render manually"),
+        Handler.SubmitGossipOption(Revision, AutomaticForNpc().Get(MAX_uint32), false) == EWowGossipSelectionResult::Sent &&
+        Selections.Num() == 1 && Selections[0].Num() == 16 &&
+        Handler.GossipMenu.Revision != Revision && !AutomaticForNpc().IsSet() && Handler.GossipMenu.Options.Num() == 1);
+    TestTrue(TEXT("The follow-up option is still selectable manually"),
+        Handler.SubmitGossipOption(Handler.GossipMenu.Revision, 0, false) == EWowGossipSelectionResult::Sent &&
+        Selections.Num() == 2 && Selections[0] == Selections[1]);
+
+    Handler.ExpectInitialGossipMenu(Packet.Guid);
+    Handler.CloseGossip();
+    Receive();
+    TestFalse(TEXT("Closing the NPC interaction cancels a late initial response"), AutomaticForNpc().IsSet());
+    Connection->SendSetSelection(Packet.Guid);
+    Handler.ExpectInitialGossipMenu(Packet.Guid);
+    Handler.CloseGossip();
+    Handler.ExpectInitialGossipMenu(Packet.Guid);
+    Receive();
+    TestFalse(TEXT("An older response cannot borrow a new click on the same NPC"), AutomaticForNpc().IsSet());
+    Receive();
+    TestFalse(TEXT("The overlapping response stays manual too"), AutomaticForNpc().IsSet());
+    Open();
+    TestEqual(TEXT("A fresh interaction with the same NPC can select again"), AutomaticForNpc().Get(MAX_uint32), 0u);
+    Connection->SendSetSelection(1);
+    Connection->SendSetSelection(Packet.Guid);
+    TestFalse(TEXT("Selecting away and back invalidates the first interaction"), AutomaticForNpc().IsSet());
+
+    const uint64 NewNpc = Packet.Guid;
+    const uint64 OldNpc = Packet.Guid + 1;
+    auto& PreviousUnit = Handler.EntityManager.PromoteToTyped(OldNpc, WowTypeMask::OBJECT | WowTypeMask::UNIT);
+    PreviousUnit.Entry = 19911;
+    Connection->SendSetSelection(OldNpc);
+    Handler.ExpectInitialGossipMenu(OldNpc);
+    Connection->SendSetSelection(NewNpc);
+    Handler.ExpectInitialGossipMenu(NewNpc);
+    Packet.Guid = OldNpc;
+    Receive();
+    TestFalse(TEXT("An older NPC cannot borrow the newer click"), Automatic(OldNpc).IsSet());
+    Packet.Guid = NewNpc;
+    Receive();
+    TestEqual(TEXT("An older reply cannot cancel the newer NPC's service"), Automatic(NewNpc).Get(MAX_uint32), 0u);
+    TArray<uint8> ExpectedChoice;
+    ExpectedChoice.Append(reinterpret_cast<const uint8*>(&NewNpc), sizeof(NewNpc));
+    ExpectedChoice.Append(reinterpret_cast<const uint8*>(&Packet.MenuId), sizeof(Packet.MenuId));
+    ExpectedChoice.AddZeroed(sizeof(uint32));
+    const uint64 LastRevision = Handler.GossipMenu.Revision;
+    TestTrue(TEXT("Only the newer speaker receives a single service request"),
+        Handler.SubmitGossipOption(LastRevision, AutomaticForNpc().Get(MAX_uint32), false) == EWowGossipSelectionResult::Sent &&
+        Handler.SubmitGossipOption(LastRevision, 0, false) == EWowGossipSelectionResult::Rejected &&
+        Selections.Num() == 3 && Selections.Last() == ExpectedChoice);
     return true;
 }
 #endif

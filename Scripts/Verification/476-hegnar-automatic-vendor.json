@@ -1,0 +1,41 @@
+{
+  "description": "Open Hegnar Swiftaxe's single vendor service automatically, inspect Hatchet (853), and close without trading.",
+  "qaClass": 1,
+  "qaLevel": 1,
+  "qaGm": false,
+  "qaSpawnEntry": 5119,
+  "qaSpawnGuid": 62,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": 2,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name": "hegnar-hello", "direction": "tx", "opcode": "017B", "phase": "hegnar-open", "minCount": 1, "maxCount": 1, "minBytes": 8, "maxBytes": 8},
+    {"name": "hegnar-menu", "direction": "rx", "opcode": "017D", "phase": "hegnar-open", "minCount": 1, "maxCount": 1},
+    {"name": "hegnar-selects-only-service", "direction": "tx", "opcode": "017C", "phase": "hegnar-open", "minCount": 1, "maxCount": 1, "minBytes": 16, "maxBytes": 16},
+    {"name": "hegnar-vendor-list", "direction": "rx", "opcode": "019F", "phase": "hegnar-open", "minCount": 1, "maxCount": 1, "minBytes": 24},
+    {"name": "hegnar-no-second-service-selection", "direction": "tx", "opcode": "017C", "minCount": 1, "maxCount": 1},
+    {"name": "hegnar-no-direct-vendor-request", "direction": "tx", "opcode": "019E", "minCount": 0, "maxCount": 0},
+    {"name": "hegnar-no-purchase", "direction": "tx", "opcode": "01A2", "minCount": 0, "maxCount": 0},
+    {"name": "hegnar-no-purchase-to-slot", "direction": "tx", "opcode": "01A3", "minCount": 0, "maxCount": 0},
+    {"name": "hegnar-no-sale", "direction": "tx", "opcode": "01A0", "minCount": 0, "maxCount": 0}
+  ],
+  "steps": [
+    {"op": "wait_world", "map": 0, "timeout": 140},
+    {"op": "wait_floor", "timeout": 80},
+    {"op": "select_entry", "entry": 5119, "timeout": 30},
+    {"op": "lua_wait", "condition": "UnitName('target')=='Hegnar Swiftaxe' and UnitCreatureType('target')~=nil", "timeout": 30},
+    {"op": "approach", "range": 2.5, "timeout": 25},
+    {"op": "lua", "code": "assert(UnitName('player'):match('^Uiq') and not MerchantFrame:IsVisible()); QAVendorGuid=assert(UnitGUID('target')); QAVendorMoney=GetMoney(); QAVendorCount=GetItemCount(853); function QAVendorItemSlot() for i=1,GetMerchantNumItems() do local link=GetMerchantItemLink(i); if link and tonumber(link:match('item:(%d+)'))==853 then return i end end end; print('QA_MOVE hegnar-open')"},
+    {"op": "interact"},
+    {"op": "lua_wait", "condition": "MerchantFrame:IsVisible() and UnitGUID('npc')==QAVendorGuid and QAVendorItemSlot()~=nil", "timeout": 25},
+    {"op": "wait_dialog_closed", "timeout": 10},
+    {"op": "lua", "code": "local row=assert(QAVendorItemSlot()); assert(GetMerchantItemInfo(row)=='Hatchet'); MerchantFrame.page=math.floor((row-1)/MERCHANT_ITEMS_PER_PAGE)+1; MerchantFrame_Update(); local button=_G['MerchantItem'..((row-1)%MERCHANT_ITEMS_PER_PAGE+1)..'ItemButton']; assert(button and button:IsVisible())"},
+    {"op": "capture", "name": "01-hegnar-automatic-merchant"},
+    {"op": "lua", "code": "print('QA_MOVE hegnar-close')"},
+    {"op": "click_frame", "name": "MerchantFrameCloseButton", "timeout": 8},
+    {"op": "lua_wait", "condition": "not MerchantFrame:IsVisible() and GetMerchantNumItems()==0", "timeout": 8},
+    {"op": "lua", "code": "assert(GetMoney()==QAVendorMoney and GetItemCount(853)==QAVendorCount)"},
+    {"op": "capture", "name": "02-hegnar-closed"}
+  ]
+}

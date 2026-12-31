@@ -247,7 +247,7 @@ void SWowQuestDialog::SetPresentation(UWowUIManager& UI, const FString& Name, ui
         Load(AvailableQuestIcons[Index], WowQuestMenuUi::AvailableIcons[Index]);
     Load(ActiveIcon,TEXT("Interface\\GossipFrame\\ActiveQuestIcon"));
     Load(IncompleteIcon,TEXT("Interface\\GossipFrame\\IncompleteQuestIcon"));
-    Load(GossipIcon,TEXT("Interface\\GossipFrame\\GossipGossipIcon"));
+    Load(GossipIcons[0], *WowQuestMenuUi::OptionIconPath(0));
     Load(Book,TEXT("Interface\\QuestFrame\\UI-QuestLog-BookIcon"));
     Load(GreetingFooter,TEXT("Interface\\QuestFrame\\UI-Quest-BotLeftPatch"));
     Load(AutoAcceptBottomRight,TEXT("Interface\\QuestFrame\\UI-QuestGreeting-BotRight-blank"));
@@ -585,11 +585,6 @@ TSharedRef<SWidget> SWowQuestDialog::GossipRow(const FString& Label,const FSlate
 
 void SWowQuestDialog::ShowQuestDetails(const FWowQuestDetails& QuestDetails, bool bPvPRealm)
 {
-    const auto* Connection = ItemConnection.Get();
-    const auto* Handler = Connection ? &Connection->PacketHandler : nullptr;
-    QuestSourceMenuRevision = Handler && IsShowingGossip(Handler->GossipMenu.Revision) &&
-        WowQuestDialogActions::CanReturnToSourceMenu(QuestDetails, Handler->GossipMenu,
-            ShownGossipRevision, Handler->EntityManager.LocalPlayerGuid) ? ShownGossipRevision : 0;
     ContentArea->ScrollToStart();
     CurrentQuest = QuestDetails;
     bIsRewardDialog = false;
@@ -607,7 +602,6 @@ void SWowQuestDialog::ShowQuestDetails(const FWowQuestDetails& QuestDetails, boo
 
 void SWowQuestDialog::ShowQuestReward(const FWowQuestDetails& QuestDetails)
 {
-    QuestSourceMenuRevision = 0;
     ContentArea->ScrollToStart();
     CurrentQuest = QuestDetails;
     bIsRewardDialog = true;
@@ -627,7 +621,6 @@ void SWowQuestDialog::CloseDialog()
     ResetOfferReveal();
     ClearConfirmation();
     ShownGossipRevision = 0;
-    QuestSourceMenuRevision = 0;
     QuestProgressRetryAt = 0.0;
     SetQuestApiActive(false);
     if (Portrait.IsValid()) Portrait->SetVisibility(ESlateVisibility::Collapsed);
@@ -680,32 +673,33 @@ void SWowQuestDialog::DismissCurrentQuest()
 FReply SWowQuestDialog::DeclineCurrentQuest()
 {
     auto* Connection = ItemConnection.Get();
-    if (!Connection || !CanSubmitQuestDecision() || bIsRewardDialog)
-    {
-        return OnDeclineClicked();
-    }
-
-    auto& Handler = Connection->PacketHandler;
-    const uint64 Guid = CurrentQuest.QuestGiverGuid;
-    const auto* Source = Handler.EntityManager.Find(Guid);
-    // Build 12340 resumes gossip before testing the autoLaunched flag.
-    if (!Source || !Source->IsUnit() || Source->IsPlayer() ||
-        !(Source->GetField(UnitField::NPC_FLAGS) & WowNpcFlags::GOSSIP) ||
-        !WowQuestDialogActions::CanReturnToSourceMenu(CurrentQuest, Handler.GossipMenu,
-            QuestSourceMenuRevision, Handler.EntityManager.LocalPlayerGuid))
-    {
-        return OnDeclineClicked();
-    }
+    if (!Connection || !CanSubmitQuestDecision()) return OnDeclineClicked();
 
     bQuestDecisionSubmitted = true;
+    if (!Connection->PacketHandler.ReopenQuestGiver()) OnQuestDecline.ExecuteIfBound();
     CloseDialog();
-    Connection->SendGossipHello(Guid);
     return FReply::Handled();
+}
+
+const FSlateBrush* SWowQuestDialog::GetGossipIcon(uint8 Icon)
+{
+    if (!Icon || Icon >= UE_ARRAY_COUNT(GossipIcons)) return &GossipIcons[0];
+    auto& Brush = GossipIcons[Icon];
+    if (!Brush.GetResourceObject())
+    {
+        auto* UI = ItemUI.Get();
+        if (!UI || !UI->GetFrameManager()) return &GossipIcons[0];
+        auto* Texture = UI->GetFrameManager()->LoadUITexture(WowQuestMenuUi::OptionIconPath(Icon));
+        if (!Texture) return &GossipIcons[0];
+        Artwork.Emplace(Texture);
+        Brush.DrawAs = ESlateBrushDrawType::Image;
+        Brush.SetResourceObject(Texture);
+    }
+    return &Brush;
 }
 
 void SWowQuestDialog::ShowGossip(const FWowGossipMenu& Menu, int32 PlayerLevel)
 {
-    QuestSourceMenuRevision = 0;
     ResetOfferReveal();
     ClearConfirmation();
     ShownGossipRevision = Menu.Revision;
@@ -766,7 +760,7 @@ void SWowQuestDialog::ShowGossip(const FWowGossipMenu& Menu, int32 PlayerLevel)
         for (const auto& Quest : Menu.Quests) AddQuestRow(Quest);
     }
     for (const auto& Option : Menu.Options)
-        ContentArea->AddSlot().Padding(0,0,0,3)[GossipRow(Option.Text,&GossipIcon,
+        ContentArea->AddSlot().Padding(0,0,0,3)[GossipRow(Option.Text,GetGossipIcon(Option.Icon),
             FOnClicked::CreateLambda([this,Id=Option.Id,Revision=Menu.Revision]
             {
                 SelectDisplayedOption(Id, Revision);
@@ -883,9 +877,9 @@ FReply SWowQuestDialog::OnConfirmationCancelled(uint64 Serial)
 
 bool SWowQuestDialog::CancelConfirmation()
 {
-    const bool bCloseQuest = bDeclineQuestOnCancel;
+    const bool bDecline = bDeclineQuestOnCancel;
     if (!ClearConfirmation()) return false;
-    if (bCloseQuest) OnDeclineClicked();
+    if (bDecline) DeclineCurrentQuest();
     return true;
 }
 
@@ -1163,7 +1157,7 @@ void SWowQuestDialog::RefreshContent()
             }))];
         ButtonArea->AddSlot().FillWidth(1)[SNew(SSpacer)];
         ButtonArea->AddSlot().AutoWidth().VAlign(VAlign_Top)
-            [PanelButton(Label(TEXT("CANCEL"),TEXT("Cancel")),FOnClicked::CreateSP(this,&SWowQuestDialog::OnDeclineClicked))];
+            [PanelButton(Label(TEXT("CANCEL"),TEXT("Cancel")),FOnClicked::CreateSP(this,&SWowQuestDialog::DeclineCurrentQuest))];
     }
     else
     {

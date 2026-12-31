@@ -81,6 +81,7 @@ private:
     TSharedPtr<SWowVendorWindow> VendorWindow;
     TSharedPtr<SWowQuestDialog> QuestDialog;
     void PrepareQuestDialog(uint64 Guid, const FWowQuestDetails* Details = nullptr, bool bQuestList = false);
+    void TryAutoSelectGossipOption(uint64 Revision);
     void OnGossipOption(uint32 OptionId, uint64 Revision);
     void SubmitGossipOption(uint32 OptionId, uint64 Revision, bool bConfirmed);
     TSharedPtr<SWowTradeWindow> TradeWindow;

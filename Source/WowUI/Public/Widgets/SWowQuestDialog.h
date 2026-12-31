@@ -71,7 +71,9 @@ private:
     FString RenderedPageMaterial;
     void ApplyPageMaterial(class FWowFrameManager& Frames, const FString* Material);
     FSlateBrush AutoAcceptBottomRight;
-    FSlateBrush PanelHighlight, CloseHighlight, ActiveIcon, IncompleteIcon, GossipIcon, Book, GreetingFooter, SectionDivider;
+    FSlateBrush PanelHighlight, CloseHighlight, ActiveIcon, IncompleteIcon, Book, GreetingFooter, SectionDivider;
+    FSlateBrush GossipIcons[10];
+    const FSlateBrush* GetGossipIcon(uint8 Icon);
     FSlateBrush AvailableQuestIcons[3];
     FSlateBrush ItemNameFrame, SelectedItemHighlight, MoneyIcons[3];
     FSlateBrush ScrollKnob, ScrollArrowHighlight[2];
@@ -114,7 +116,7 @@ private:
     bool bUsesGossipFrame = false;
     bool bIsRewardDialog = false;
     uint64 ShownGossipRevision = 0;
-    uint64 QuestSourceMenuRevision = 0;
+
     uint64 ConfirmationSerial = 0;
     bool bDeclineQuestOnCancel = false;
     bool bPvPQuestNeedsConfirmation = false;

@@ -32,6 +32,7 @@
   },
   "qaRace": 5,
   "qaPacketFrames": [
+    {"name": "automaticNpcService", "direction": "tx", "opcode": "017C", "minCount": 1, "maxCount": 1, "minBytes": 16, "maxBytes": 16},
     {"name": "boughtTheDirectFlight", "direction": "tx", "opcode": "01AD", "minCount": 1, "maxCount": 1, "phase": "taxi-departure", "minBytes": 16, "maxBytes": 16},
     {"name": "realmAcceptedTheFlight", "direction": "rx", "opcode": "01AE", "minCount": 1, "maxCount": 1, "phase": "taxi-departure", "minBytes": 4, "maxBytes": 4},
     {"name": "flightSplineCompletions", "direction": "tx", "opcode": "02C9", "minBytes": 36, "minCount": 2, "maxCount": 2},
@@ -51,9 +52,8 @@
     {"op": "approach", "range": 3.25, "timeout": 20},
     {"op": "interact"},
     {"op": "wait", "seconds": 0.5},
+    {"op": "lua_wait", "condition": "UnitName('target')=='Georgia'", "timeout": 12},
     {"op": "interact"},
-    {"op": "wait_menu", "timeout": 12},
-    {"op": "dialog_button", "text": "I want to travel fast", "label": "flight-master", "click": true, "timeout": 12},
     {"op": "lua_wait", "condition": "TaxiFrame:IsVisible() and TaxiMerchant:GetText()=='Georgia' and NumTaxiNodes()>1", "timeout": 15},
     {"op": "lua", "code": "for i=1,NumTaxiNodes() do if TaxiNodeName(i)=='Tranquillien, Ghostlands' and TaxiNodeGetType(i)=='REACHABLE' then QATaxiButton='TaxiButton'..i end end; assert(QATaxiButton and _G[QATaxiButton]:IsVisible() and TaxiNodeCost(_G[QATaxiButton]:GetID())>0)"},
     {"op": "capture", "name": "01-stock-taxi-map"},

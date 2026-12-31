@@ -9,7 +9,7 @@
   "width": 1280,
   "height": 900,
   "qaPacketFrames": [
-    {"name":"trainerGossipSelection","direction":"tx","opcode":"017C","minBytes":16},
+    {"name":"trainerGossipSelection","direction":"tx","opcode":"017C","minCount":1,"maxCount":1,"minBytes":16,"maxBytes":16},
     {"name":"populatedTrainerList","direction":"rx","opcode":"01B1","minBytes":24},
     {"name":"noTrainerPurchase","direction":"tx","opcode":"01B2","minCount":0,"maxCount":0},
     {"name":"noTrainerPurchaseResponse","direction":"rx","opcode":"01B3","minCount":0,"maxCount":0}
@@ -20,9 +20,8 @@
     {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and not IsSpellKnown(116)); QATrainerAuditMoney=GetMoney()"},
     {"op":"select_entry","entry":198,"timeout":14},
     {"op":"approach","range":3.5,"timeout":12},
+    {"op":"lua_wait","condition":"UnitName('target')=='Khelden Bremen'","timeout":12},
     {"op":"interact"},
-    {"op":"wait_menu","timeout":15},
-    {"op":"dialog_button","text":"I am interested in mage training.","click":true,"timeout":12},
     {"op":"lua_wait","condition":"ClassTrainerFrame and ClassTrainerFrame:IsVisible() and GetNumTrainerServices()>0","timeout":14},
     {"op":"lua","code":"local row; for i=1,GetNumTrainerServices() do local name,rank,kind=GetTrainerServiceInfo(i); if name==GetSpellInfo(116) and kind=='available' then row=i; break end end; assert(row,'Frostbolt rank 1 unavailable in real trainer list'); ClassTrainerFrame.showSkillDetails=1; ClassTrainer_SetSelection(row); ClassTrainerFrame_Update(); assert(ClassTrainerFrame.selectedService==row and ClassTrainerSkillIcon:IsVisible()); assert(type(ClassTrainerSkillIcon:GetScript('OnEnter'))=='function'); assert(ClassTrainerSkillDescription:GetText():find('Frost damage',1,true)); GameTooltip:Hide(); print('QA_TRAINER_TOOLTIP_METHOD',type(GameTooltip.SetTrainerService),row)"},
     {"op":"hover_frame","name":"ClassTrainerSkillIcon","timeout":8},

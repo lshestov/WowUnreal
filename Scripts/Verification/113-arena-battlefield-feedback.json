@@ -11,6 +11,7 @@
   "width": 1280,
   "height": 900,
   "qaPacketFrames": [
+    {"name":"automaticNpcService","direction":"tx","opcode":"017C","minCount":1,"maxCount":1,"minBytes":16,"maxBytes":16},
     {"name":"realArenaQueue","direction":"tx","opcode":"0358","minBytes":11,"maxBytes":11},
     {"name":"realInstanceOwnership","direction":"rx","opcode":"032B","minBytes":4,"maxBytes":4,"minCount":2},
     {"name":"emptyActiveArenaScoreRequest","direction":"tx","opcode":"02E0","phase":"arena-score-active","minBytes":0,"maxBytes":0,"minCount":1,"maxCount":1},
@@ -28,9 +29,8 @@
     {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and #QAUiPeerNames==3); QAJoined,QALeft,QADestroyed={},{},{}; local f=CreateFrame('Frame'); f:RegisterEvent('CHAT_MSG_SYSTEM'); f:RegisterEvent('ARENA_OPPONENT_UPDATE'); f:SetScript('OnEvent',function(_,event,name,status) if event=='ARENA_OPPONENT_UPDATE' then if status=='destroyed' then QADestroyed[#QADestroyed+1]=name end else for _,peer in ipairs(QAUiPeerNames) do if name==string.format(ERR_BG_PLAYER_JOINED_SS,peer,peer) then QAJoined[peer]=true elseif name==string.format(ERR_BG_PLAYER_LEFT_S,peer) then QALeft[peer]=true end end end end); SendChatMessage('.gm off','SAY')"},
     {"op":"select_entry","entry":19911,"timeout":25},
     {"op":"approach","distance":2.5,"timeout":30},
+    {"op":"lua_wait","condition":"UnitName('target')=='Beka Zipwhistle'","timeout":12},
     {"op":"interact"},
-    {"op":"wait_menu","timeout":15},
-    {"op":"gossip_option","textContains":"fight in an arena"},
     {"op":"lua_wait","condition":"ArenaFrame:IsVisible() and IsBattlefieldArena()","timeout":10},
     {"op":"click_frame","name":"ArenaZone4"},
     {"op":"click_frame","name":"ArenaFrameJoinButton"},

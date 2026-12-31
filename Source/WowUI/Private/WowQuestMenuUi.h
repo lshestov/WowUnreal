@@ -4,6 +4,22 @@
 
 namespace WowQuestMenuUi
 {
+inline const char* OptionType(uint8 Icon)
+{
+    static constexpr const char* Types[] = {
+        "gossip", "vendor", "taxi", "trainer", "healer", "binder", "banker", "petition", "tabard", "battlemaster",
+        "auctioneer", "gossip", "gossip", "gossip", nullptr, nullptr, "gossip", "gossip", "gossip", "gossip", "gossip", nullptr
+    };
+    return Icon < UE_ARRAY_COUNT(Types) ? Types[Icon] : nullptr;
+}
+
+inline FString OptionIconPath(uint8 Icon)
+{
+    // The local Wrath archives have no AuctioneerGossipIcon or reserved icons.
+    const char* Type = Icon <= 9 ? OptionType(Icon) : "gossip";
+    return FString::Printf(TEXT("Interface\\GossipFrame\\%sGossipIcon"), ANSI_TO_TCHAR(Type));
+}
+
 inline int32 GreenRange(int32 PlayerLevel)
 {
     constexpr int32 Ranges[] = {4,4,5,5,6,6,7,7,8,8,8,8,8,8,8,8,8,8,8,8};

@@ -1,0 +1,41 @@
+{
+  "description": "Automatically choose Aelerya's sole binder option on the first opening, then cancel the home confirmation.",
+  "qaClass": 1,
+  "qaLevel": 70,
+  "qaGm": false,
+  "qaPosition": {"map":530,"x":3022.06,"y":5437.18,"z":146.717,"facing":5.355823},
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"initialHomeBind","direction":"rx","opcode":"0155","minCount":1,"maxCount":1,"minBytes":20,"maxBytes":20,"phase":"login"},
+    {"name":"gossipHello","direction":"tx","opcode":"017B","minCount":1,"maxCount":1,"minBytes":8,"maxBytes":8,"phase":"open-innkeeper"},
+    {"name":"innkeeperGossip","direction":"rx","opcode":"017D","minCount":1,"maxCount":1,"phase":"open-innkeeper"},
+    {"name":"oneGossipSelection","direction":"tx","opcode":"017C","minCount":1,"maxCount":1,"minBytes":16,"maxBytes":16},
+    {"name":"oneBinderConfirmation","direction":"rx","opcode":"02EB","minCount":1,"maxCount":1,"minBytes":8,"maxBytes":8},
+    {"name":"automaticHomeOption","direction":"tx","opcode":"017C","minCount":1,"maxCount":1,"minBytes":16,"maxBytes":16,"phase":"open-innkeeper"},
+    {"name":"binderConfirmationBeforeCancel","direction":"rx","opcode":"02EB","minCount":1,"maxCount":1,"minBytes":8,"maxBytes":8,"phase":"open-innkeeper"},
+    {"name":"noBindActivation","direction":"tx","opcode":"01B5","minCount":0,"maxCount":0},
+    {"name":"noHomeBindAfterOpening","direction":"rx","opcode":"0155","minCount":0,"maxCount":0,"phase":"open-innkeeper"},
+    {"name":"noHomeBindAfterCancel","direction":"rx","opcode":"0155","minCount":0,"maxCount":0,"phase":"cancel-bind"},
+    {"name":"noPlayerBound","direction":"rx","opcode":"0158","minCount":0,"maxCount":0},
+    {"name":"noItemPurchase","direction":"tx","opcode":"01A2","minCount":0,"maxCount":0},
+    {"name":"noSlottedPurchase","direction":"tx","opcode":"01A3","minCount":0,"maxCount":0}
+  ],
+  "steps": [
+    {"op":"wait_world","map":530,"timeout":140},
+    {"op":"wait_floor","timeout":60},
+    {"op":"select_entry","entry":22922,"timeout":25},
+    {"op":"approach","range":3.75,"timeout":20},
+    {"op":"lua_wait","condition":"UnitName('target')=='Innkeeper Aelerya' and UnitCreatureType('target')=='Humanoid' and GetBindLocation()~=''","timeout":15},
+    {"op":"lua","code":"assert(UnitName('player'):match('^Uiq') and not UnitIsDeadOrGhost('player') and GetLocale()=='enUS')\nassert(not StaticPopup_FindVisible('CONFIRM_BINDER'))\nlocal q={home=GetBindLocation(),money=GetMoney(),confirmations=0}\nQABinder=q\nq.observer=CreateFrame('Frame')\nq.observer:RegisterEvent('CONFIRM_BINDER')\nq.observer:SetScript('OnEvent',function(_,_,home) q.confirmations=q.confirmations+1; q.requested=home end)\nprint('QA_MOVE open-innkeeper')"},
+    {"op":"interact"},
+    {"op":"lua_wait","condition":"QABinder.confirmations==1 and StaticPopup_FindVisible('CONFIRM_BINDER')","timeout":15},
+    {"op":"lua","code":"local q=QABinder\nlocal p=assert(StaticPopup_FindVisible('CONFIRM_BINDER'))\nlocal name=p:GetName()\nlocal cancel=assert(_G[name..'Button2'])\nassert(cancel:IsVisible() and cancel:IsEnabled()==1 and cancel:GetText()=='Cancel')\nassert(type(q.requested)=='string' and q.requested~='' and q.requested~=q.home)\nassert(_G[name..'Text']:GetText()==string.format(CONFIRM_BINDER,q.requested))\nassert(GetBindLocation()==q.home and GetMoney()==q.money)\nQABinderCancel=cancel:GetName()"},
+    {"op":"capture","name":"01-confirm-binder"},
+    {"op":"lua","code":"local p=assert(StaticPopup_FindVisible('CONFIRM_BINDER')); assert(QABinderCancel==p:GetName()..'Button2'); print('QA_MOVE cancel-bind')"},
+    {"op":"click_frame","nameFromGlobal":"QABinderCancel","timeout":8},
+    {"op":"lua_wait","condition":"not StaticPopup_FindVisible('CONFIRM_BINDER')","timeout":8},
+    {"op":"lua","code":"local q=QABinder; assert(q.confirmations==1 and GetBindLocation()==q.home and GetMoney()==q.money)"},
+    {"op":"capture","name":"02-cancelled"}
+  ]
+}

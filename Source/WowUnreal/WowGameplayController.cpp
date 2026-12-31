@@ -1158,6 +1158,7 @@ void AWowGameplayController::BindEntityEvents()
         FireUIEvent(TEXT("UI_ERROR_MESSAGE"),{Events?Events->ResolveText(Key):Key});
     });
 
+    ConnectionManager->PacketHandler.OnReopenQuestObject.BindUObject(this, &AWowGameplayController::InteractWithGameObject);
 	ConnectionManager->PacketHandler.OnQuestDialog.AddLambda(
 		[this](const FWowQuestDetails& QuestDetails)
 		{

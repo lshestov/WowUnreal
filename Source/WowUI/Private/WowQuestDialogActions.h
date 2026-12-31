@@ -26,14 +26,6 @@ inline bool AutoAccepts(const FWowQuestDetails& Quest)
     return (Quest.Flags & 0x80000u) != 0;
 }
 
-inline bool CanReturnToSourceMenu(const FWowQuestDetails& Quest, const FWowGossipMenu& Menu,
-    uint64 MenuRevision, uint64 LocalPlayerGuid)
-{
-    return MenuRevision && Menu.Revision == MenuRevision && Menu.Guid == Quest.QuestGiverGuid &&
-        Quest.QuestId && Menu.PendingQuestId == Quest.QuestId && !Menu.bSelectionSubmitted &&
-        !Quest.bAutoAccepted && !Quest.GetSharingPlayer(LocalPlayerGuid);
-}
-
 inline bool TryBeginProgressRequest(double Now, double& RetryAt)
 {
     if (Now < RetryAt) return false;

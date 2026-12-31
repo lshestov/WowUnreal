@@ -1,5 +1,5 @@
 {
-  "description": "Request the ten-gold turn-in for Contributin' To The Cause through Lua. Cancel, press Escape, and change targets before a separate explicit confirmation. Check that the charge occurs once.",
+  "description": "Request the ten-gold turn-in for Contributin' To The Cause through Lua. Return to Artie's menu after Cancel and Escape. Reject a changed target before a separate confirmation. Check that the charge occurs once.",
   "qaRace": 1,
   "qaClass": 1,
   "qaLevel": 77,
@@ -80,6 +80,50 @@
       "maxBytes": 24,
       "minCount": 1,
       "maxCount": 1
+    },
+    {
+      "name": "paid-escape-hello",
+      "phase": "paid-escape",
+      "direction": "tx",
+      "opcode": "017B",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "paid-escape-menu",
+      "phase": "paid-escape",
+      "direction": "rx",
+      "opcode": "017D",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "paid-cancel-hello",
+      "phase": "paid-cancel",
+      "direction": "tx",
+      "opcode": "017B",
+      "minCount": 2,
+      "maxCount": 2,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "paid-cancel-menu",
+      "phase": "paid-cancel",
+      "direction": "rx",
+      "opcode": "017D",
+      "minCount": 2,
+      "maxCount": 2
+    },
+    {
+      "name": "no-hello-on-target-change",
+      "phase": "paid-target-change",
+      "direction": "tx",
+      "opcode": "017B",
+      "minCount": 0,
+      "maxCount": 0
     }
   ],
   "steps": [
@@ -188,19 +232,18 @@
       "timeout": 12
     },
     {
-      "op": "wait_dialog_closed",
-      "timeout": 8
+      "op": "wait_dialog_text",
+      "text": "Contributin' To The Cause",
+      "enabled": true,
+      "timeout": 12
     },
     {
-      "op": "wait",
-      "seconds": 0.6
+      "op": "capture",
+      "name": "paid-cancel-returns-to-menu"
     },
     {
       "op": "lua",
       "code": "assert(GetMoney()==100000 and QAPaid33Row()); print('QA_DONATION33_CANCEL_UNPAID'); print('QA_MOVE paid-escape')"
-    },
-    {
-      "op": "interact"
     },
     {
       "op": "dialog_button",
@@ -229,19 +272,18 @@
       "name": "Escape"
     },
     {
-      "op": "wait_dialog_closed",
-      "timeout": 8
+      "op": "wait_dialog_text",
+      "text": "Contributin' To The Cause",
+      "enabled": true,
+      "timeout": 12
     },
     {
-      "op": "wait",
-      "seconds": 0.6
+      "op": "capture",
+      "name": "paid-escape-returns-to-menu"
     },
     {
       "op": "lua",
       "code": "assert(GetMoney()==100000 and QAPaid33Row()); print('QA_DONATION33_ESCAPE_UNPAID'); print('QA_MOVE paid-target-change')"
-    },
-    {
-      "op": "interact"
     },
     {
       "op": "dialog_button",
