@@ -78,7 +78,11 @@ void FWowPacketHandler::HandleCompletedQuests(FPacketReader& R)
 
 void FWowPacketHandler::HandleQuestInvalid(FPacketReader& R)
 {
-    if (R.Remaining() == 4) OnQuestInvalid.Broadcast(R.ReadU32());
+    if (R.Remaining() != 4) return;
+    const uint32 Reason = R.ReadU32();
+    // 018F does not identify a quest. Release only this menu's retry gate.
+    GossipMenu.ClearQuestSelection();
+    OnQuestInvalid.Broadcast(Reason);
 }
 
 void FWowPacketHandler::HandleQuestFailed(FPacketReader& R)
@@ -86,7 +90,9 @@ void FWowPacketHandler::HandleQuestFailed(FPacketReader& R)
     if (R.Remaining() != 8) return;
     const uint32 QuestId = R.ReadU32();
     const uint32 Reason = R.ReadU32();
-    if (QuestId) OnQuestFailed.Broadcast(QuestId, Reason);
+    if (!QuestId) return;
+    if (QuestId == GossipMenu.PendingQuestId) GossipMenu.ClearQuestSelection();
+    OnQuestFailed.Broadcast(QuestId, Reason);
 }
 
 void FWowPacketHandler::HandleQuestLogFull(FPacketReader& R)

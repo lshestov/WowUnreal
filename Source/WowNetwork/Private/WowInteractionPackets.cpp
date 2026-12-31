@@ -1,6 +1,7 @@
 #include "WowPacketHandler.h"
 #include "WowQuestItemProgress.h"
 #include "WowUpdateFields.h"
+#include "HAL/PlatformTime.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowInteraction, Log, All);
 
@@ -87,10 +88,24 @@ void FWowPacketHandler::HandleGossipMessage(FPacketReader& R)
     OnGossipMenu.Broadcast(GossipMenu);
 }
 
+const FWowGossipQuest* FWowPacketHandler::ClaimGossipQuestSelection(uint64 Revision, uint32 QuestId, double NowSeconds)
+{
+    if (!QuestId || !OnSendPacket.IsBound() || !GossipMenu.CanSelectRow(Revision, NowSeconds)) return nullptr;
+    const auto* Quest = GossipMenu.Quests.FindByPredicate([QuestId](const FWowGossipQuest& Row) { return Row.Id == QuestId; });
+    if (Quest)
+    {
+        // A questgiver can reject a request without returning a replacement menu.
+        constexpr double QuestSelectionRetryDelay = 2.0;
+        GossipMenu.PendingQuestId = QuestId;
+        GossipMenu.QuestSelectionDeadline = NowSeconds + QuestSelectionRetryDelay;
+    }
+    return Quest;
+}
+
 EWowGossipSelectionResult FWowPacketHandler::SubmitGossipOption(uint64 Revision, uint32 OptionId, bool bConfirmed)
 {
     using EResult = EWowGossipSelectionResult;
-    if (!GossipMenu.Guid || GossipMenu.Revision != Revision || GossipMenu.bConfirmationSubmitted || !OnSendPacket.IsBound())
+    if (!OnSendPacket.IsBound() || !GossipMenu.CanSelectRow(Revision, FPlatformTime::Seconds()))
         return EResult::Rejected;
 
     const auto* Option = GossipMenu.Options.FindByPredicate([OptionId](const FWowGossipOption& Row) { return Row.Id == OptionId; });
@@ -103,9 +118,13 @@ EWowGossipSelectionResult FWowPacketHandler::SubmitGossipOption(uint64 Revision,
     Request.Append(reinterpret_cast<const uint8*>(&GossipMenu.Guid), sizeof(GossipMenu.Guid));
     Request.Append(reinterpret_cast<const uint8*>(&GossipMenu.MenuId), sizeof(GossipMenu.MenuId));
     Request.Append(reinterpret_cast<const uint8*>(&OptionId), sizeof(OptionId));
-    // Keep the paid action locked until the server closes or replaces this menu.
-    GossipMenu.bConfirmationSubmitted = bConfirmed;
+    // Build 12340 consumes the choices after 017C. A paid service may not
+    // return a fresh menu, so this revision must never submit another choice.
+    GossipMenu.bSelectionSubmitted = true;
+    GossipMenu.ClearQuestSelection();
     ExpectPetitionRegistrarFromGossip(GossipMenu.Guid);
+    GossipMenu.Options.Reset();
+    GossipMenu.Quests.Reset();
     OnSendPacket.Execute(WowOpcode::CMSG_GOSSIP_SELECT_OPTION, Request);
     return EResult::Sent;
 }

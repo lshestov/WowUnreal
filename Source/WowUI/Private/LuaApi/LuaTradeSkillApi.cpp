@@ -39,7 +39,8 @@ struct FRecipeTool
 
 struct FRecipe
 {
-    uint32 Spell = 0, Item = 0, Yellow = 0, Gray = 0, Available = 0, ItemLevel = 0;
+    uint32 Spell = 0, Item = 0, Yellow = 0, Gray = 0, Available = 0;
+    TOptional<uint32> RequiredLevel;
     uint32 Slots = 0;
     bool bCreatesItem = false;
     uint32 MissingTool = 0, MissingCategory = 0;
@@ -306,7 +307,7 @@ TArray<FRecipe> ReadRecipes(FWowLuaContext& C, const FWowTradeSkillUiView& V)
         if (const auto* Item = WowLuaApi::QueryItemTemplate(&C, R.Item))
         {
             R.ItemName = Item->Name;
-            R.ItemLevel = Item->ItemLevel;
+            R.RequiredLevel = Item->RequiredLevel;
         }
         // Keep rows stable while item queries are in flight.
         const auto* Model = R.Item ? Dbc.ItemUi().ItemModel(R.Item) : nullptr;
@@ -353,9 +354,15 @@ void RebuildRows(FWowTradeSkillUiView& V)
         V.Groups.AddUnique(R.Group);
         if (V.HiddenGroups.Contains(R.Group)) continue;
         V.DisplaySlots |= R.Slots;
-        if (!(R.Slots & V.SlotFilter) || (!V.Search.IsEmpty() && !R.Name.Contains(V.Search) && !R.ItemName.Contains(V.Search))
-            || (V.bOnlyMakeable && R.Available == 0) || (V.bOnlySkillUps && (V.Rank >= R.Gray || V.Rank >= V.MaxRank))
-            || R.ItemLevel < uint32(V.MinItemLevel) || (V.MaxItemLevel > 0 && R.ItemLevel > uint32(V.MaxItemLevel))) continue;
+        if (!(R.Slots & V.SlotFilter) || (V.bOnlyMakeable && R.Available == 0)
+            || (V.bOnlySkillUps && (V.Rank >= R.Gray || V.Rank >= V.MaxRank))) continue;
+        // The numeric search is the required character level shown on the item.
+        // Recipes without item stats remain eligible until the item reply arrives.
+        if (R.RequiredLevel.IsSet() && (R.RequiredLevel.GetValue() < uint32(V.MinItemLevel)
+            || (V.MaxItemLevel > 0 && R.RequiredLevel.GetValue() > uint32(V.MaxItemLevel)))) continue;
+        if (!V.Search.IsEmpty() && !R.Name.Contains(V.Search) && !R.ItemName.Contains(V.Search)
+            && !R.Reagents.ContainsByPredicate([&V](const FReagent& Reagent) { return Reagent.Name.Contains(V.Search); }))
+            continue;
         if (V.Rows.IsEmpty() || V.Rows.Last().Group != R.Group) V.Rows.Add({INDEX_NONE, R.Group});
         if (!V.CollapsedGroups.Contains(R.Group)) V.Rows.Add({Index, R.Group});
     }
@@ -496,6 +503,11 @@ int ToggleGroups(lua_State* L, bool bExpand)
     else return 0;
     FilterChanged(L, *V);
     return 0;
+}
+
+void PushRecipeSpellLink(lua_State* L, const FRecipe& Recipe)
+{
+    PushText(L, FString::Printf(TEXT("|cffffd000|Henchant:%u|h[%s]|h|r"), Recipe.Spell, *Recipe.Name));
 }
 
 int PushLink(lua_State* L, uint32 Id)
@@ -789,13 +801,32 @@ void WowLuaApi::RegisterTradeSkillApi(lua_State* L)
     {
         const auto* R = Recipe(S, luaL_checkinteger(S, 1));
         const auto* Spell = R ? FDbcStore::Get().Spells().GetById(R->Spell) : nullptr;
-        if (!Spell) return 0;
+        // Stock TradeSkillFrame selects index 0 on an empty search and still
+        // compares maxMade numerically before hiding the previous details.
+        if (!Spell)
+        {
+            lua_pushinteger(S, 1);
+            lua_pushinteger(S, 1);
+            return 2;
+        }
         const auto Count = RecipeOutputCount(*R, *Spell);
         lua_pushinteger(S, Count.Key);
         lua_pushinteger(S, Count.Value);
         return 2;
     });
-    lua_register(L, "GetTradeSkillItemLink", [](lua_State* S) { const auto* R = Recipe(S, luaL_checkinteger(S, 1)); return PushLink(S, R ? R->Item : 0); });
+    lua_register(L, "GetTradeSkillItemLink", [](lua_State* S) -> int
+    {
+        if (!lua_isnumber(S, 1)) return luaL_error(S, "Usage: GetTradeSkillItemLink(index)");
+        const lua_Number Index = lua_tonumber(S, 1);
+        if (!(Index >= 1 && Index < static_cast<lua_Number>(MAX_int32) + 1)) return 0;
+        const auto* R = Recipe(S, static_cast<int32>(Index));
+        if (!R) return 0;
+
+        auto* C = GetContext(S);
+        if (R->Item && QueryItemTemplate(C, R->Item)) PushText(S, ItemLinkForUi(C, R->Item));
+        else PushRecipeSpellLink(S, *R);
+        return 1;
+    });
     lua_register(L, "GetTradeSkillNumReagents", [](lua_State* S)
     { const auto* R = Recipe(S, luaL_checkinteger(S, 1)); lua_pushinteger(S, R ? R->Reagents.Num() : 0); return 1; });
     lua_register(L, "GetTradeSkillReagentInfo", [](lua_State* S)
@@ -1023,7 +1054,7 @@ void WowLuaApi::RegisterTradeSkillApi(lua_State* L)
     lua_register(L, "GetTradeSkillRecipeLink", [](lua_State* S)
     {
         const auto* R = Recipe(S, luaL_checkinteger(S, 1));
-        if (R) PushText(S, FString::Printf(TEXT("|cffffd000|Henchant:%u|h[%s]|h|r"), R->Spell, *R->Name));
+        if (R) PushRecipeSpellLink(S, *R);
         else lua_pushnil(S);
         return 1;
     });

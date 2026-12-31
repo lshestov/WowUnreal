@@ -835,6 +835,11 @@ struct FWowGameplayProbe
     FDelegateHandle MountPhaseCaptureHandle;
 #endif
     TSharedPtr<FWowProbeInputGuard> InputGuard;
+#if !UE_BUILD_SHIPPING
+    // Viewport focus changes flush gameplay bindings. Like a physical key
+    // reported by Slate, a simulated modifier stays held until key-up.
+    TSet<FKey> HeldModifiers;
+#endif
     TSharedPtr<FSlateVirtualUserHandle> DialogPointerUser;
     TOptional<FVector2D> PendingDialogRelease;
     TWeakPtr<SWidget> PressedDialogButton;
@@ -1637,7 +1642,15 @@ struct FWowGameplayProbe
         Slate.SetCursorPos(Screen);
         const FKey Key=RightButton?EKeys::RightMouseButton:EKeys::LeftMouseButton;
         const TSet<FKey> Buttons=Down?TSet<FKey>{Key}:TSet<FKey>{};
-        const FPointerEvent Event(FSlateApplication::CursorPointerIndex,Screen,Screen,Buttons,Key,0,FModifierKeysState());
+        FModifierKeysState Modifiers;
+#if !UE_BUILD_SHIPPING
+        Modifiers = FModifierKeysState(
+            HeldModifiers.Contains(EKeys::LeftShift), HeldModifiers.Contains(EKeys::RightShift),
+            HeldModifiers.Contains(EKeys::LeftControl), HeldModifiers.Contains(EKeys::RightControl),
+            HeldModifiers.Contains(EKeys::LeftAlt), HeldModifiers.Contains(EKeys::RightAlt),
+            HeldModifiers.Contains(EKeys::LeftCommand), HeldModifiers.Contains(EKeys::RightCommand), false);
+#endif
+        const FPointerEvent Event(FSlateApplication::CursorPointerIndex,Screen,Screen,Buttons,Key,0,Modifiers);
         UE_LOG(LogTemp,Log,TEXT("GameplayProbe: Slate viewport click %s path=%s desktop=(%.1f,%.1f)"),Down?TEXT("down"):TEXT("up"),*Path.ToString(),Screen.X,Screen.Y);
         TGuardValue<bool> Synthetic(C.bProbeSyntheticKeyboard,true);
         return (Down?Slate.RoutePointerDownEvent(Path,Event):Slate.RoutePointerUpEvent(Path,Event)).IsEventHandled();
@@ -2261,6 +2274,11 @@ struct FWowGameplayProbe
         Step.TryGetStringField(TEXT("text"), Label);
         Step.TryGetStringField(TEXT("tag"), Tag);
         if (Label.IsEmpty() && Tag.IsEmpty()) return false;
+        // Older routes identify a button by tag or visible text alone. Preserve
+        // a distinct observation for every step even without an explicit key.
+        FString ObservationKey;
+        if (!Step.TryGetStringField(TEXT("label"), ObservationKey) || ObservationKey.IsEmpty())
+            ObservationKey = FString::Printf(TEXT("dialog-step-%d"), Index);
         const bool InspectText = Op == TEXT("wait_dialog_text");
         const auto MatchesText = [&](SWidget& Widget) {
             if (Widget.GetType() != TEXT("STextBlock")) return false;
@@ -2295,7 +2313,7 @@ struct FWowGameplayProbe
             Measured->SetNumberField(TEXT("points"), Font.Size);
             Measured->SetNumberField(TEXT("letterSpacing"), Font.LetterSpacing);
             Measured->SetBoolField(TEXT("unhinted"), Unhinted);
-            Inspections->SetObjectField(Step.GetStringField(TEXT("label")), Measured);
+            Inspections->SetObjectField(ObservationKey, Measured);
             if (Font.TypefaceFontName != FName(*Face) || !Unhinted ||
                 !FMath::IsNearlyEqual(Font.Size, float(Step.GetNumberField(TEXT("points")))))
             {
@@ -2372,7 +2390,7 @@ struct FWowGameplayProbe
             const FSlateRect ButtonBounds(Geometry.AbsoluteToLocal(Hit.GetAbsolutePositionAtCoordinates(FVector2D::ZeroVector))/LocalSize,
                 Geometry.AbsoluteToLocal(Hit.GetAbsolutePositionAtCoordinates(FVector2D(1,1)))/LocalSize);
             const bool Placed=PlaceNativeDialogPointer(Window,Screen,Relative,ButtonBounds);
-            const bool Ready=ProbeHardwareCursor(C,Step.GetStringField(TEXT("label"))+TEXT("-position"),true,bRequireForeground);
+            const bool Ready=ProbeHardwareCursor(C,ObservationKey+TEXT("-position"),true,bRequireForeground);
             if (!Placed || !Ready) return false;
 #else
             Slate.SetCursorPos(Screen);
@@ -2411,7 +2429,7 @@ struct FWowGameplayProbe
         Row->SetNumberField(TEXT("y"), Pixel.Y);
         Row->SetBoolField(TEXT("click"), Click);
         Row->SetBoolField(TEXT("primaryMouse"), NativeMouse);
-        Inspections->SetObjectField(Step.GetStringField(TEXT("label")), Row);
+        Inspections->SetObjectField(ObservationKey, Row);
         if (Click)
         {
             const TSet<FKey> PressedButtons{EKeys::LeftMouseButton};
@@ -2423,7 +2441,7 @@ struct FWowGameplayProbe
             if (NativeMouse)
             {
 #if PLATFORM_WINDOWS
-                if (!ProbeHardwareCursor(C,Step.GetStringField(TEXT("label"))+TEXT("-position"),true,bRequireForeground)) return false;
+                if (!ProbeHardwareCursor(C,ObservationKey+TEXT("-position"),true,bRequireForeground)) return false;
 #endif
                 DialogPressFrame=GFrameCounter;
                 PendingDialogRelease=Screen;
@@ -7197,7 +7215,18 @@ struct FWowGameplayProbe
                 const FKeyEvent Event(Key,FModifierKeysState(),0,false,0,0);
                 if(Release) FSlateApplication::Get().ProcessKeyUpEvent(Event); else FSlateApplication::Get().ProcessKeyDownEvent(Event);
             }
-            else C.InputKey(FInputKeyEventArgs::CreateSimulated(Key,Release?IE_Released:IE_Pressed,1.f)); Done=true;
+            else
+            {
+#if !UE_BUILD_SHIPPING
+                if (Key.IsModifierKey())
+                {
+                    if (Release) HeldModifiers.Remove(Key);
+                    else HeldModifiers.Add(Key);
+                }
+#endif
+                C.InputKey(FInputKeyEventArgs::CreateSimulated(Key,Release?IE_Released:IE_Pressed,1.f));
+            }
+            Done=true;
         }
         else if(Op==TEXT("key"))
         {
@@ -7352,6 +7381,11 @@ void AWowGameplayController::InitializeGameplayProbe()
 }
 
 #if !UE_BUILD_SHIPPING
+bool AWowGameplayController::IsProbeModifierDown(const FKey& Key) const
+{
+    return GameplayProbe && !GameplayProbe->bFinished && GameplayProbe->HeldModifiers.Contains(Key);
+}
+
 void AWowGameplayController::MarkGameplayProbeWorldVerify()
 {
     static const bool bStreamProfile = FParse::Param(FCommandLine::Get(), TEXT("wowstreamprofile"));

@@ -15,7 +15,7 @@ class UStaticMeshComponent;
 class UTextureRenderTarget2D;
 class UWowM2EmitterComponent;
 
-/** Fixed-clock sky capture for the two verified 12340 Outland models. */
+/** Diagnostic sky capture for verified 12340 Outland models. */
 class FWowSkyM2Probe
 {
 public:

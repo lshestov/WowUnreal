@@ -9,7 +9,10 @@
 #include "WowSavedVariables.h"
 #include "WowUiText.h"
 #include "WowMapUi.h"
+#include "WowQuestMenuUi.h"
+#include "WowQuestMenuReadiness.h"
 #include "WowQuestRewardUi.h"
+#include "Widgets/SWowQuestDialog.h"
 #include "Formats/Dbc/DbcStore.h"
 #include "GameFramework/GameUserSettings.h"
 #include "UnrealClient.h"
@@ -435,10 +438,127 @@ TArray<FQuestTimerRow> QuestTimers(FWowLuaContext* C)
     return Rows;
 }
 
-int32 QuestGreenRange(const FWowEntity* Player)
+int32 QuestMenuPlayerLevel(const FWowLuaContext* Context)
 {
-    constexpr int32 GreenRange[] = {4,4,5,5,6,6,7,7,8,8,8,8,8,8,8,8,8,8,8,8};
-    return Player ? GreenRange[FMath::Clamp(Player->GetLevel() / 5, 0, int32(UE_ARRAY_COUNT(GreenRange)) - 1)] : 0;
+    const auto* Player = Context && Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+    return Player ? Player->GetLevel() : 0;
+}
+
+const FWowGossipMenu* ShownQuestMenu(const FWowLuaContext* Context, bool bQuestList)
+{
+    if (!Context || !Context->ShownQuestMenuRevision || !Context->ConnectionManager) return nullptr;
+    const auto& Menu = Context->ConnectionManager->PacketHandler.GossipMenu;
+    return Menu.Guid && Menu.Revision == Context->ShownQuestMenuRevision && Menu.bQuestList == bQuestList ? &Menu : nullptr;
+}
+
+const FWowGossipQuest* FindQuestMenuRow(lua_State* L, bool bActive, bool bQuestList = true)
+{
+    auto Index = luaL_checkinteger(L, 1);
+    const auto* Menu = ShownQuestMenu(WowLuaApi::GetContext(L), bQuestList);
+    if (Index > 0 && Menu)
+        for (const auto& Row : Menu->Quests)
+            if (Row.IsActive() == bActive && --Index == 0) return &Row;
+    return nullptr;
+}
+
+int PushQuestMenuCount(lua_State* L, bool bQuestList, bool bActive)
+{
+    int32 Count = 0;
+    if (const auto* Menu = ShownQuestMenu(WowLuaApi::GetContext(L), bQuestList))
+        for (const auto& Row : Menu->Quests)
+            if (Row.IsActive() == bActive) ++Count;
+    lua_pushinteger(L, Count);
+    return 1;
+}
+
+void PushQuestMenuFlag(lua_State* L, bool bEnabled)
+{
+    if (bEnabled) lua_pushinteger(L, 1);
+    else lua_pushnil(L);
+}
+
+void PushQuestMenuAvailableFlags(lua_State* L, const FWowGossipQuest* Row, int32 PlayerLevel)
+{
+    PushQuestMenuFlag(L, Row && WowQuestMenuUi::IsTrivial(Row->Level, PlayerLevel));
+    PushQuestMenuFlag(L, Row && WowQuestMenuUi::IsDaily(*Row));
+    PushQuestMenuFlag(L, Row && Row->bRepeatable);
+}
+
+int PushGossipQuests(lua_State* L, bool bActive)
+{
+    const auto* Context = WowLuaApi::GetContext(L);
+    const auto* Menu = ShownQuestMenu(Context, false);
+    if (!Menu) return 0;
+    const int32 ValuesPerRow = bActive ? 4 : 5;
+    luaL_checkstack(L, ValuesPerRow * Menu->Quests.Num(), "quest menu rows");
+    const int32 PlayerLevel = QuestMenuPlayerLevel(Context);
+    int32 Count = 0;
+    for (const auto& Row : Menu->Quests)
+    {
+        if (Row.IsActive() != bActive) continue;
+        lua_pushstring(L, TCHAR_TO_UTF8(*Row.Title));
+        lua_pushinteger(L, Row.Level);
+        if (bActive)
+        {
+            PushQuestMenuFlag(L, WowQuestMenuUi::IsTrivial(Row.Level, PlayerLevel));
+            PushQuestMenuFlag(L, WowQuestMenuUi::IsComplete(Context->ConnectionManager->PacketHandler, Row.Id));
+        }
+        else PushQuestMenuAvailableFlags(L, &Row, PlayerLevel);
+        Count += ValuesPerRow;
+    }
+    return Count;
+}
+
+int PushGossipText(lua_State* L, bool bQuestList)
+{
+    auto* Context = WowLuaApi::GetContext(L);
+    const auto* Menu = ShownQuestMenu(Context, bQuestList);
+    const FString Greeting = Menu ? QuestText(Context, Menu->Greeting) : FString();
+    lua_pushstring(L, TCHAR_TO_UTF8(*Greeting));
+    return 1;
+}
+
+int PushGossipOptions(lua_State* L)
+{
+    static constexpr const char* Types[] = {
+        "gossip", "vendor", "taxi", "trainer", "healer", "binder", "banker", "petition", "tabard", "battlemaster",
+        "auctioneer", "gossip", "gossip", "gossip", nullptr, nullptr, "gossip", "gossip", "gossip", "gossip", "gossip", nullptr
+    };
+    const auto* Menu = ShownQuestMenu(WowLuaApi::GetContext(L), false);
+    if (!Menu) return 0;
+    luaL_checkstack(L, 2 * Menu->Options.Num(), "gossip options");
+    for (const auto& Row : Menu->Options)
+    {
+        lua_pushstring(L, TCHAR_TO_UTF8(*Row.Text));
+        lua_pushstring(L, Row.Icon < UE_ARRAY_COUNT(Types) ? Types[Row.Icon] : nullptr);
+    }
+    return 2 * Menu->Options.Num();
+}
+
+int SelectQuestMenuRow(lua_State* L, bool bQuestList, bool bActive)
+{
+    const auto* Row = FindQuestMenuRow(L, bActive, bQuestList);
+    if (Row)
+    {
+        const auto* Context = WowLuaApi::GetContext(L);
+        if (const auto Dialog = Context->ShownQuestMenuWidget.Pin())
+            Dialog->SelectDisplayedQuest(Row->Id, Context->ShownQuestMenuRevision);
+    }
+    return 0;
+}
+
+int SelectGossipMenuOption(lua_State* L)
+{
+    const auto Index = luaL_checkinteger(L, 1);
+    const auto* Context = WowLuaApi::GetContext(L);
+    const auto* Menu = ShownQuestMenu(Context, false);
+    if (Menu && Index > 0 && Index <= Menu->Options.Num())
+    {
+        const auto& Option = Menu->Options[int32(Index) - 1];
+        if (const auto Dialog = Context->ShownQuestMenuWidget.Pin())
+            Dialog->SelectDisplayedOption(Option.Id, Menu->Revision);
+    }
+    return 0;
 }
 
 int PushOptionalLink(lua_State* L, const FString& Link)
@@ -1022,10 +1142,50 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     RegisterPanel(L,"GetNumQuestItems",[](lua_State* S)->int { return PushQuestDialogItemCount(S, "required", true); });
     RegisterPanel(L,"GetNumQuestRewards",[](lua_State* S)->int { return PushQuestDialogItemCount(S, "reward"); });
     RegisterPanel(L,"GetQuestItemInfo",PushQuestDialogItemInfo);
+    RegisterPanel(L,"GetNumAvailableQuests",[](lua_State* S)->int { return PushQuestMenuCount(S, true, false); });
+    RegisterPanel(L,"GetNumActiveQuests",[](lua_State* S)->int { return PushQuestMenuCount(S, true, true); });
+    RegisterPanel(L,"GetGreetingText",[](lua_State* S)->int { return PushGossipText(S, true); });
+    RegisterPanel(L,"GetActiveTitle",[](lua_State* S)->int {
+        const auto* Row = FindQuestMenuRow(S, true);
+        if (Row) lua_pushstring(S, TCHAR_TO_UTF8(*Row->Title));
+        else lua_pushnil(S);
+        lua_pushboolean(S, Row && WowQuestMenuUi::IsComplete(GetContext(S)->ConnectionManager->PacketHandler, Row->Id));
+        return 2;
+    });
+    RegisterPanel(L,"GetAvailableTitle",[](lua_State* S)->int {
+        if (const auto* Row = FindQuestMenuRow(S, false)) lua_pushstring(S, TCHAR_TO_UTF8(*Row->Title));
+        else lua_pushnil(S);
+        return 1;
+    });
+    RegisterPanel(L,"GetAvailableQuestInfo",[](lua_State* S)->int {
+        const auto* Row = FindQuestMenuRow(S, false);
+        PushQuestMenuAvailableFlags(S, Row, QuestMenuPlayerLevel(GetContext(S)));
+        return 3;
+    });
+    RegisterPanel(L,"IsActiveQuestTrivial",[](lua_State* S)->int {
+        const auto* Row = FindQuestMenuRow(S, true);
+        PushQuestMenuFlag(S, Row && WowQuestMenuUi::IsTrivial(Row->Level, QuestMenuPlayerLevel(GetContext(S))));
+        return 1;
+    });
+    RegisterPanel(L,"GetNumGossipAvailableQuests",[](lua_State* S)->int { return PushQuestMenuCount(S, false, false); });
+    RegisterPanel(L,"GetNumGossipActiveQuests",[](lua_State* S)->int { return PushQuestMenuCount(S, false, true); });
+    RegisterPanel(L,"GetGossipAvailableQuests",[](lua_State* S)->int { return PushGossipQuests(S, false); });
+    RegisterPanel(L,"GetGossipActiveQuests",[](lua_State* S)->int { return PushGossipQuests(S, true); });
+    RegisterPanel(L,"GetGossipText",[](lua_State* S)->int { return PushGossipText(S, false); });
+    RegisterPanel(L,"GetGossipOptions",PushGossipOptions);
+    RegisterPanel(L,"GetNumGossipOptions",[](lua_State* S)->int {
+        const auto* Menu = ShownQuestMenu(GetContext(S), false);
+        lua_pushinteger(S, Menu ? Menu->Options.Num() : 0);
+        return 1;
+    });
+    RegisterPanel(L,"SelectAvailableQuest",[](lua_State* S)->int { return SelectQuestMenuRow(S, true, false); });
+    RegisterPanel(L,"SelectActiveQuest",[](lua_State* S)->int { return SelectQuestMenuRow(S, true, true); });
+    RegisterPanel(L,"SelectGossipAvailableQuest",[](lua_State* S)->int { return SelectQuestMenuRow(S, false, false); });
+    RegisterPanel(L,"SelectGossipActiveQuest",[](lua_State* S)->int { return SelectQuestMenuRow(S, false, true); });
+    RegisterPanel(L,"SelectGossipOption",SelectGossipMenuOption);
     RegisterPanel(L,"GetQuestLogGroupNum",[](lua_State* S)->int { auto* C=GetContext(S); const auto* Q=QuestData(C,SelectedQuest(C)); lua_pushinteger(S,Q?Q->Group:0); return 1; });
     RegisterPanel(L,"GetQuestGreenRange",[](lua_State* S)->int {
-        const auto* C = GetContext(S);
-        lua_pushinteger(S, QuestGreenRange(C && C->EntityManager ? C->EntityManager->GetLocalPlayer() : nullptr));
+        lua_pushinteger(S, WowQuestMenuUi::GreenRange(QuestMenuPlayerLevel(GetContext(S))));
         return 1;
     });
     RegisterPanel(L,"GetQuestLink",[](lua_State* S)->int {
@@ -1038,7 +1198,7 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
         const int32 Level = T->Level == -1 && P ? P->GetLevel() : T->Level;
         const int32 Delta = P ? Level - P->GetLevel() : 0;
         const TCHAR* Color = Delta >= 5 ? TEXT("ffff2020") : Delta >= 3 ? TEXT("ffff8040") :
-            Delta >= -2 ? TEXT("ffffff00") : -Delta <= QuestGreenRange(P) ? TEXT("ff40c040") : TEXT("ff808080");
+            Delta >= -2 ? TEXT("ffffff00") : -Delta <= WowQuestMenuUi::GreenRange(P ? P->GetLevel() : 0) ? TEXT("ff40c040") : TEXT("ff808080");
         return PushOptionalLink(S, FString::Printf(TEXT("|c%s|Hquest:%u:%d|h[%s]|h|r"), Color, Quest->QuestId, T->Level, *T->Title));
     });
     RegisterPanel(L,"GetQuestItemLink",[](lua_State* S)->int { return PushQuestItemLink(S, false); });

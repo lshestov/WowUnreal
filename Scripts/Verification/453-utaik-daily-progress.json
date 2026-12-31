@@ -1,0 +1,191 @@
+{
+  "description": "Read real incomplete and complete 11945 rows from Utaik's gossip and select with the active quest ordinal exactly once.",
+  "qaClass": 1,
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "qaRace": 1,
+  "qaLevel": 72,
+  "qaPosition": {
+    "map": 571,
+    "x": 3142.8,
+    "y": 4886.5,
+    "z": 3.13888,
+    "facing": 3.9
+  },
+  "qaPacketFrames": [
+    {
+      "name": "utaik-first-gossip",
+      "phase": "utaik-incomplete",
+      "direction": "rx",
+      "opcode": "017D",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "no-selection-during-read",
+      "phase": "utaik-incomplete",
+      "direction": "tx",
+      "opcode": "018A",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "utaik-ready-gossip",
+      "phase": "utaik-ready",
+      "direction": "rx",
+      "opcode": "017D",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "one-active-request",
+      "phase": "utaik-active",
+      "direction": "tx",
+      "opcode": "018A",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 12,
+      "maxBytes": 12
+    },
+    {
+      "name": "ready-items-available",
+      "phase": "utaik-active",
+      "direction": "rx",
+      "opcode": "018B",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "no-reward-request",
+      "phase": "utaik-active",
+      "direction": "tx",
+      "opcode": "018C",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-reward-submit",
+      "phase": "utaik-active",
+      "direction": "tx",
+      "opcode": "018E",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 571,
+      "timeout": 145
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq[a-z]+$')); ClearTarget(); assert(not UnitExists('target')); SetCVar('questfadingdisable','1'); assert(GetItemCount(35711)==0); SendChatMessage('.quest add 11945','SAY')"
+    },
+    {
+      "op": "wait_quest",
+      "id": 11945,
+      "timeout": 20
+    },
+    {
+      "op": "select_entry",
+      "entry": 26213,
+      "maxYards": 12,
+      "timeout": 25
+    },
+    {
+      "op": "approach",
+      "range": 3.75,
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')=='Utaik'); print('QA_MOVE utaik-incomplete')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Preparing for the Worst",
+      "timeout": 20,
+      "enabled": true
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Kaskala's under attack!",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "function QADailyRead(expected) assert(GetNumActiveQuests()==0 and GetGreetingText()=='' and GetNumGossipActiveQuests()==1 and select('#',GetGossipActiveQuests())==4 and GetGossipText():find('Kaskala',1,true)); local name,level,trivial,complete=GetGossipActiveQuests(); assert(name=='Preparing for the Worst' and level==72 and trivial==nil and complete==expected) end; QADailyRead(nil)"
+    },
+    {
+      "op": "capture",
+      "name": "01-utaik-incomplete-daily-row"
+    },
+    {
+      "op": "lua",
+      "code": "CloseGossip(); assert(UnitName('player'):match('^Uiq[a-z]+$')); ClearTarget(); assert(not UnitExists('target')); SendChatMessage('.additem 35711 8','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(35711)==8 and (function() for i=1,GetNumQuestLogEntries() do if select(9,GetQuestLogTitle(i))==11945 then return select(7,GetQuestLogTitle(i))==1 end end end)()",
+      "timeout": 18
+    },
+    {
+      "op": "select_entry",
+      "entry": 26213,
+      "maxYards": 12,
+      "timeout": 25
+    },
+    {
+      "op": "approach",
+      "range": 3.75,
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE utaik-ready')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Preparing for the Worst",
+      "timeout": 20,
+      "enabled": true
+    },
+    {
+      "op": "lua",
+      "code": "QADailyRead(1)"
+    },
+    {
+      "op": "capture",
+      "name": "02-utaik-ready-daily-row"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE utaik-active'); SelectActiveQuest(1); SelectGossipActiveQuest(1); SelectGossipActiveQuest(1)"
+    },
+    {
+      "op": "wait_dialog",
+      "id": 11945,
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetNumGossipActiveQuests()==0 and select('#',GetGossipActiveQuests())==0 and GetGossipText()==''); CloseGossip()"
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 12
+    }
+  ]
+}

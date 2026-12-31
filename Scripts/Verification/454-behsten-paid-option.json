@@ -1,0 +1,220 @@
+{
+  "description": "Read Behsten's actual paid choice, require native confirmation, prove insufficient funds, and submit once after explicit native consent on temporary funds.",
+  "qaClass": 1,
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "qaRace": 1,
+  "qaLevel": 20,
+  "qaSpawnEntry": 35365,
+  "qaSpawnGuid": 88241,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": 3.5,
+  "qaPacketFrames": [
+    {
+      "name": "behsten-menu",
+      "phase": "behsten-menu",
+      "direction": "rx",
+      "opcode": "017D",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "lua-cannot-confirm",
+      "phase": "behsten-low",
+      "direction": "tx",
+      "opcode": "017C",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "reopen-with-funds",
+      "phase": "behsten-funded",
+      "direction": "rx",
+      "opcode": "017D",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "lua-extra-args-still-do-not-charge",
+      "phase": "behsten-funded",
+      "direction": "tx",
+      "opcode": "017C",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "one-confirmed-paid-option",
+      "phase": "behsten-accept",
+      "direction": "tx",
+      "opcode": "017C",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 16,
+      "maxBytes": 16
+    },
+    {
+      "name": "realm-closes-paid-menu",
+      "phase": "behsten-accept",
+      "direction": "rx",
+      "opcode": "017E",
+      "minCount": 1,
+      "maxCount": 1
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 145
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq[a-z]+$')); ClearTarget(); assert(not UnitExists('target')); assert(GetMoney()==0); SendChatMessage('.modify money 99999','SAY'); QAInsufficient=0; local f=CreateFrame('Frame'); f:RegisterEvent('UI_ERROR_MESSAGE'); f:SetScript('OnEvent',function(_,event,msg) if msg==ERR_NOT_ENOUGH_MONEY then QAInsufficient=QAInsufficient+1 end end)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetMoney()==99999",
+      "timeout": 15
+    },
+    {
+      "op": "select_entry",
+      "entry": 35365,
+      "maxYards": 15,
+      "timeout": 25
+    },
+    {
+      "op": "approach",
+      "range": 3.75,
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')=='Behsten'); print('QA_MOVE behsten-menu')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "I no longer wish to gain experience.",
+      "timeout": 20,
+      "enabled": true
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "There are some who desire to stop gaining experience",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "function QABehstenOption() assert(GetNumGossipOptions()==1 and select('#',GetGossipOptions())==2 and GetGossipText():find('for a fee',1,true)); local title,kind=GetGossipOptions(); assert(title=='I no longer wish to gain experience.' and kind=='gossip') end; QABehstenOption(); print('QA_MOVE behsten-low'); SelectGossipOption(1,nil,true); SelectGossipOption(1,nil,true)"
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Are you certain you wish to stop gaining experience?",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "01-lua-opens-visible-confirmation"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Accept",
+      "label": "native-insufficient-choice",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAInsufficient==1 and GetMoney()==99999",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "CloseGossip(); assert(UnitName('player'):match('^Uiq[a-z]+$')); ClearTarget(); assert(not UnitExists('target')); SendChatMessage('.modify money 1','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetMoney()==100000",
+      "timeout": 15
+    },
+    {
+      "op": "select_entry",
+      "entry": 35365,
+      "maxYards": 15,
+      "timeout": 25
+    },
+    {
+      "op": "approach",
+      "range": 3.75,
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE behsten-funded')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "I no longer wish to gain experience.",
+      "timeout": 20,
+      "enabled": true
+    },
+    {
+      "op": "lua",
+      "code": "QABehstenOption(); SelectGossipOption(1,'ignored',true); SelectGossipOption(1,nil,true)"
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Are you certain you wish to stop gaining experience?",
+      "timeout": 12
+    },
+    {
+      "op": "dialog_button",
+      "text": "Cancel",
+      "label": "native-declines-option",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetMoney()==100000); SelectGossipOption(1,nil,true)"
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Are you certain you wish to stop gaining experience?",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetMoney()==100000); print('QA_MOVE behsten-accept')"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Accept",
+      "label": "native-explicit-paid-confirmation",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 12
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetMoney()==0 and GetNumGossipOptions()==0 and GetGossipText()==''",
+      "timeout": 15
+    }
+  ]
+}

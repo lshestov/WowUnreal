@@ -275,6 +275,30 @@ rerun covered 83 steps and 251 submissions, including a ground walk,
 mouse rotations, a two-layer overlap, map exit and return. The probe
 is optional and these measurements use a fixed resolution and phase.
 
+### Outdoor minimap tile names
+
+The build 12340 index contains 7,534 outdoor keys in 63 directories.
+Padding both coordinates to two digits fixes lookup of 381 distinct keys
+in five directories. Check 455 stands on Quel’Danas in map44_07. Compare
+the same inner annulus of 9,940 pixels at zoom 0, 3 and 5. The old client
+had 22, 23 and 0 pixels above 18 on any RGB channel. The corrected view
+has 9,940 at each zoom. Check 456 crosses from map45_09 to map45_10.
+
+The dark center high above the void in check 294 is present in the two
+source BLP files. At the same zoom the shore appears toward the bottom
+of that view. No replacement texture is needed there.
+
+### Forest sky in the Hellfire crossing
+
+The opt-in continuous M2 probe now draws all 16 batches of
+`BladesedgeForestSkyBox.m2` at pose zero. Repeat check 445 twice, pairing
+each run with the ordinary sky at the same camera. Sample 10 blends layers
+7 and 14, then 11–13 show layer 14 alone. The layer is submitted again
+every frame through the transition. Sample 14 is correctly obscured by
+geometry. A later wait for nearby models affected samples 15–16 in one run
+(0.655 and 0.000 seconds in these two runs). Layer 7 resumes on the
+other side. The ordinary client still uses its default sky.
+
 ## Live interface and movement checks
 
 Use disposable characters as described in [Interface verification](InterfaceVerification.md). On Windows Development A7A5EA3F8D1B, the following live checks used a separate realm with sound disabled.

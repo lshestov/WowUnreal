@@ -19,7 +19,7 @@
     {"op":"lua_wait","condition":"IsSpellKnown(3273) and IsSpellKnown(3275) and QAFirstAidRank()==1 and GetItemCount(2589)==4 and GetItemCount(1251)==0","timeout":12},
     {"op":"lua","code":"print('QA_MOVE profession-book'); CastSpell(assert(FindSpellBookSlotByID(3273)),'spell')"},
     {"op":"lua_wait","condition":"TradeSkillFrame and TradeSkillFrame:IsVisible() and QARecipe(3275) and select(3,GetTradeSkillInfo(QARecipe(3275)))==4 and (TradeSkillCreateButton:IsEnabled()==1 or TradeSkillCreateButton:IsEnabled()==true)","timeout":12},
-    {"op":"lua_wait","condition":"GetTradeSkillIcon(QARecipe(3275)):lower():find('inv_misc_bandage_15',1,true) and GetTradeSkillItemLink(QARecipe(3275))","timeout":8},
+    {"op":"lua_wait","condition":"(function() local row=QARecipe(3275); local icon=row and GetTradeSkillIcon(row); local link=row and GetTradeSkillItemLink(row); return icon and icon:lower():find('inv_misc_bandage_15',1,true) and link and link:find('|Hitem:1251:',1,true) end)()","timeout":8},
     {"op":"capture","name":"01-cloth-for-four-bandages"},
     {"op":"lua","code":"print('QA_MOVE profession-one')"},
     {"op":"click_frame","name":"TradeSkillCreateButton"},

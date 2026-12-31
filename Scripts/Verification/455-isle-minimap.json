@@ -1,0 +1,95 @@
+{
+  "description": "Check geographic tile map44_07 and its neighbors on the Isle of Quel'Danas using normal minimap controls.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": false,
+  "qaPosition": {
+    "map": 530,
+    "x": 12947.4,
+    "y": -6893.31,
+    "z": 5.68398,
+    "facing": 3.09154
+  },
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 530,
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 530
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 25
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        12947.4,
+        -6893.31,
+        5.68398
+      ],
+      "tolerance": 3,
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and Minimap:IsVisible() and IsOutdoors() and not IsFlying() and not IsSwimming()); QAIsleMap={zoom=Minimap:GetZoom(),rotate=GetCVar('rotateMinimap')}; print('QA_MINIMAP_ISLE login zoom='..QAIsleMap.zoom)"
+    },
+    {
+      "op": "inspect_frame",
+      "name": "Minimap",
+      "label": "isle-default-layout"
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "capture",
+      "name": "01-isle-default"
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('rotateMinimap','0'); Minimap:SetZoom(3); assert(Minimap:GetZoom()==3)"
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "capture",
+      "name": "02-isle-zoom3"
+    },
+    {
+      "op": "lua",
+      "code": "Minimap:SetZoom(5); assert(Minimap:GetZoom()==5)"
+    },
+    {
+      "op": "wait",
+      "seconds": 1
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        12947.4,
+        -6893.31,
+        5.68398
+      ],
+      "tolerance": 3,
+      "timeout": 5
+    },
+    {
+      "op": "capture",
+      "name": "03-isle-zoom5"
+    },
+    {
+      "op": "lua",
+      "code": "Minimap:SetZoom(QAIsleMap.zoom); SetCVar('rotateMinimap',QAIsleMap.rotate); QAIsleMap=nil; print('QA_MINIMAP_ISLE completed')"
+    }
+  ]
+}

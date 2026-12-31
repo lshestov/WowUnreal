@@ -444,12 +444,25 @@ struct FWowGossipMenu
     uint64 Revision = 0;
     uint32 MenuId = 0, TextId = 0;
     bool bQuestList = false;
-    bool bConfirmationSubmitted = false;
+    bool bSelectionSubmitted = false;
+    uint32 PendingQuestId = 0;
+    double QuestSelectionDeadline = 0.0;
     FString Greeting;
     uint32 Language=0;
     TArray<FWowDialogEmote> Emotes;
     TArray<FWowGossipOption> Options;
     TArray<FWowGossipQuest> Quests;
+
+    bool CanSelectRow(uint64 ExpectedRevision, double NowSeconds) const
+    {
+        return Guid && Revision && Revision == ExpectedRevision && !bSelectionSubmitted && NowSeconds >= QuestSelectionDeadline;
+    }
+
+    void ClearQuestSelection()
+    {
+        PendingQuestId = 0;
+        QuestSelectionDeadline = 0.0;
+    }
 };
 
 enum class EWowGossipSelectionResult : uint8
@@ -1442,6 +1455,8 @@ struct FWowQuestTemplate
     uint32 CreatureId[4]={},CreatureCount[4]={},ItemId[6]={},ItemCount[6]={};
     uint32 ObjectiveSourceItemId[4] = {}, ObjectiveSourceItemCount[4] = {};
     FString ObjectiveText[4];
+    uint32 ObjectiveFactionId[2] = {};
+    uint32 RequiredPlayerKills = 0;
 };
 
 // Talent information

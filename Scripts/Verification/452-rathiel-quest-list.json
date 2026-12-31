@@ -1,0 +1,182 @@
+{
+  "description": "Read an actual mixed 0185 quest list around Deathstalker Rathiel, then choose its incomplete active row exactly once with the 12340 Lua action.",
+  "qaClass": 1,
+  "qaGm": true,
+  "width": 1280,
+  "height": 900,
+  "qaRace": 5,
+  "qaLevel": 15,
+  "qaPosition": {
+    "map": 530,
+    "x": 7530.07,
+    "y": -6801.9,
+    "z": 83.4496,
+    "facing": 3.14159265
+  },
+  "qaPacketFrames": [
+    {
+      "name": "contact-rathiel",
+      "phase": "rathiel-list",
+      "direction": "tx",
+      "opcode": "017B",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "rathiel-mixed-questlist",
+      "phase": "rathiel-list",
+      "direction": "rx",
+      "opcode": "0185",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "no-details-from-menu-alone",
+      "phase": "rathiel-list",
+      "direction": "rx",
+      "opcode": "0188",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "active-quest-selection",
+      "phase": "rathiel-active",
+      "direction": "tx",
+      "opcode": "018A",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 12,
+      "maxBytes": 12
+    },
+    {
+      "name": "active-quest-requests-items",
+      "phase": "rathiel-active",
+      "direction": "rx",
+      "opcode": "018B",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "active-quest-does-not-collect-reward",
+      "phase": "rathiel-active",
+      "direction": "tx",
+      "opcode": "018C",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "other-row-does-not-send",
+      "phase": "rathiel-active",
+      "direction": "tx",
+      "opcode": "0186",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "closed-actions-stay-local",
+      "phase": "rathiel-closed",
+      "direction": "tx",
+      "opcode": "018A",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "closed-available-stays-local",
+      "phase": "rathiel-closed",
+      "direction": "tx",
+      "opcode": "0186",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 530,
+      "timeout": 145
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq[a-z]+$')); ClearTarget(); assert(not UnitExists('target')); SetCVar('questfadingdisable','1'); assert(GetItemCount(22894)==0 and GetItemCount(22893)==0); SendChatMessage('.quest add 9156','SAY')"
+    },
+    {
+      "op": "wait_quest",
+      "id": 9156,
+      "timeout": 20
+    },
+    {
+      "op": "select_entry",
+      "entry": 16200,
+      "maxYards": 14,
+      "timeout": 25
+    },
+    {
+      "op": "approach",
+      "range": 3.75,
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')=='Deathstalker Rathiel'); print('QA_MOVE rathiel-list')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Wanted: Knucklerot and Luzran",
+      "timeout": 20,
+      "enabled": true
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Down the Dead Scar",
+      "timeout": 20,
+      "enabled": true
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetNumActiveQuests()==1 and GetNumAvailableQuests()==1 and GetNumGossipActiveQuests()==0 and GetGossipText()==''); local name,complete=GetActiveTitle(1); assert(select('#',GetActiveTitle(1))==2 and name=='Wanted: Knucklerot and Luzran' and complete==false and type(GetGreetingText())=='string' and GetAvailableTitle(1)=='Down the Dead Scar')"
+    },
+    {
+      "op": "capture",
+      "name": "01-incomplete-mixed-quest-list"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE rathiel-active'); SelectGossipActiveQuest(1); SelectActiveQuest(1); SelectActiveQuest(1); SelectAvailableQuest(1)"
+    },
+    {
+      "op": "wait_dialog",
+      "id": 9156,
+      "timeout": 20
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Required items:",
+      "timeout": 18
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetNumActiveQuests()==0 and GetGreetingText()==''); local name,complete=GetActiveTitle(1); assert(name==nil and complete==false)"
+    },
+    {
+      "op": "capture",
+      "name": "02-requested-heads-still-missing"
+    },
+    {
+      "op": "lua",
+      "code": "CloseGossip(); print('QA_MOVE rathiel-closed'); SelectActiveQuest(1); SelectAvailableQuest(1)"
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 12
+    }
+  ]
+}

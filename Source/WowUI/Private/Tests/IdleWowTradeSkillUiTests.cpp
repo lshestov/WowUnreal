@@ -103,7 +103,8 @@ bool FIdleWowFirstAidTest::RunTest(const FString&)
         local row=GetFirstTradeSkill()
         HeavyRecipeBeforeQuery=row
         local recipe,difficulty,available=GetTradeSkillInfo(row)
-        assert(recipe==GetSpellInfo(3276) and difficulty=='optimal' and available==2 and not GetTradeSkillItemLink(row))
+        assert(recipe==GetSpellInfo(3276) and difficulty=='optimal' and available==2)
+        assert(GetTradeSkillItemLink(row)=='|cffffd000|Henchant:3276|h[Heavy Linen Bandage]|h|r')
         local _,_,needed,owned=GetTradeSkillReagentInfo(row,1)
         assert(needed==2 and owned==5)
         SetTradeSkillItemNameFilter('Heavy')
@@ -522,6 +523,92 @@ bool FIdleWowTradeSkillLinksTest::RunTest(const FString&)
     TestTrue(TEXT("Return from a snapshot with the Death Knight row"), WowLuaApi::TryOpenTradeSkill(Lua.GetState(), 3273));
     TestTrue(TEXT("The second local click closes the normal profession"), WowLuaApi::TryOpenTradeSkill(Lua.GetState(), 3273));
     TestTrue(TEXT("Close clears both ordinary and linked state"), Lua.ExecuteString(TEXT("assert(GetNumTradeSkills()==0 and not IsTradeSkillLinked())")));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowProfessionIconLinksTest, "WowUnreal.Hud.ProfessionIconLinks",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowProfessionIconLinksTest::RunTest(const FString&)
+{
+    auto& Dbc = FDbcStore::Get();
+    if (!Dbc.IsLoaded() || !Dbc.IsDeferredLoaded())
+    {
+        FString Path;
+        FMpqManager Mpq;
+        if (!TestTrue(TEXT("Load the original profession spell records"),
+            FParse::Value(FCommandLine::Get(), TEXT("wowdata="), Path) && Mpq.Initialize(Path))) return false;
+        if (!Dbc.IsLoaded()) Dbc.LoadAll(Mpq);
+        if (!Dbc.IsDeferredLoaded()) Dbc.LoadDeferred(Mpq);
+    }
+
+    FWowLuaVM Lua;
+    if (!Lua.Initialize()) return false;
+    const TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    auto& Packets = Connection->PacketHandler;
+    auto& Entities = Packets.EntityManager;
+    FWowLuaContext Context;
+    Context.ConnectionManager = Connection.Get();
+    Context.EntityManager = &Entities;
+    WowLuaApi::SetContext(Lua.GetState(), &Context);
+    ON_SCOPE_EXIT { WowLuaApi::ClearContext(Lua.GetState()); Lua.Shutdown(); };
+
+    Entities.LocalPlayerGuid = 1;
+    auto& Player = Entities.PromoteToTyped(1, WowTypeMask::PLAYER);
+    Player.SetField(UnitField::BYTES_0, 1u | (8u << 8)); // Human mage
+    Player.SetField(PlayerField::SKILL_INFO, 333); // Enchanting
+    Player.SetField(PlayerField::SKILL_INFO + 1, 25u | (75u << 16));
+    Player.SetField(PlayerField::SKILL_INFO + 3, 773); // Inscription
+    Player.SetField(PlayerField::SKILL_INFO + 4, 25u | (75u << 16));
+    Packets.KnownSpells.Append({7411, 7418, 7421, 45357, 61288});
+
+    // The DBC lists this scroll on the enchant effect. Even if its template is
+    // cached, the profession icon shows the enchant itself.
+    FWowItemTemplate Scroll;
+    Scroll.Id = 38679;
+    Scroll.Name = TEXT("Scroll of Enchant Bracer - Minor Health");
+    Packets.ItemTemplates.Add(Scroll.Id, Scroll);
+
+    if (!TestTrue(TEXT("Open a profession with an enchant and a crafted item"),
+        WowLuaApi::TryOpenTradeSkill(Lua.GetState(), 7411))) return false;
+    TestTrue(TEXT("An enchant and a cold crafted item use the authored spell link"), Lua.ExecuteString(TEXT(R"LUA(
+        function IconLinkRow(id)
+            for i = 1, GetNumTradeSkills() do
+                if GetTradeSkillInfo(i) == GetSpellInfo(id) then return i end
+            end
+        end
+        local enchant = assert(IconLinkRow(7418))
+        local rod = assert(IconLinkRow(7421))
+        local expected = '|cffffd000|Henchant:7418|h[Enchant Bracer - Minor Health]|h|r'
+        assert(GetTradeSkillItemLink(enchant) == expected and GetTradeSkillRecipeLink(enchant) == expected)
+        assert(GetTradeSkillItemLink(tostring(enchant)) == expected)
+        assert(GetTradeSkillItemLink(rod) == '|cffffd000|Henchant:7421|h[Runed Copper Rod]|h|r')
+        local _, header = GetTradeSkillInfo(1)
+        assert(header == 'header' and select('#', GetTradeSkillItemLink(1)) == 0)
+        assert(select('#', GetTradeSkillItemLink(0)) == 0)
+        assert(select('#', GetTradeSkillItemLink(GetNumTradeSkills() + 1)) == 0)
+        assert(select('#', GetTradeSkillItemLink(4294967297)) == 0)
+        assert(not pcall(GetTradeSkillItemLink, 'recipe'))
+    )LUA")));
+
+    FWowItemTemplate Rod;
+    Rod.Id = 6218;
+    Rod.Name = TEXT("Runed Copper Rod");
+    Packets.ItemTemplates.Add(Rod.Id, Rod);
+    TestTrue(TEXT("The icon returns the cached item while the recipe row keeps its spell link"),
+        Lua.ExecuteString(TEXT(R"LUA(
+        local row = assert(IconLinkRow(7421))
+        local _, item = GetItemInfo(6218)
+        assert(item and item:find('|Hitem:6218:', 1, true) and GetTradeSkillItemLink(row) == item)
+        assert(GetTradeSkillRecipeLink(row) == '|cffffd000|Henchant:7421|h[Runed Copper Rod]|h|r')
+    )LUA")));
+
+    if (!TestTrue(TEXT("Open Inscription with a random-item recipe and no fixed product"),
+        WowLuaApi::TryOpenTradeSkill(Lua.GetState(), 45357))) return false;
+    TestTrue(TEXT("A recipe without a fixed result still has an icon link"), Lua.ExecuteString(TEXT(R"LUA(
+        local row = assert(IconLinkRow(61288))
+        assert(GetTradeSkillItemLink(row) == '|cffffd000|Henchant:61288|h[Minor Inscription Research]|h|r')
+    )LUA")));
     return true;
 }
 #endif

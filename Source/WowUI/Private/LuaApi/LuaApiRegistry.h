@@ -136,6 +136,8 @@ struct FWowLuaContext
     TSharedPtr<FWowDeathUiView> DeathUi;
     TArray<uint64> ArenaOpponents;
     bool bQuestDialogActive = false;
+    uint64 ShownQuestMenuRevision = 0;
+    TWeakPtr<class SWowQuestDialog> ShownQuestMenuWidget;
     uint64 StableSelectedPetGuid = 0;
     TOptional<bool> LastThreatWarningEnabled;
     uint64 TutorialsShown = 0;

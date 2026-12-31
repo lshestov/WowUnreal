@@ -203,7 +203,7 @@ void FWowUiMapRenderer::DrawOutdoor(UCanvas* Canvas,const FString& MapName,const
     const double Cos=FMath::Cos(Angle),Sin=FMath::Sin(Angle);
     const auto DrawTile=[&](const FIntPoint& Cell)
     {
-        const FString Key=FString::Printf(TEXT("%s\\map%d_%d.blp"),*MapName,Cell.X,Cell.Y).ToLower();
+        const FString Key=FString::Printf(TEXT("%s\\map%02d_%02d.blp"),*MapName,Cell.X,Cell.Y).ToLower();
         const auto* Hash=TileNames.Find(Key);
         if(!Hash) return;
         const FString Path=TEXT("Textures\\Minimap\\")+*Hash;

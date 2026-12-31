@@ -48,9 +48,11 @@ public:
 
     /** Hide the quest dialog */
     void CloseDialog();
-    void ShowGossip(const FWowGossipMenu& Menu);
+    void ShowGossip(const FWowGossipMenu& Menu, int32 PlayerLevel = 0);
     void UpdateGossipGreeting(const FString& Greeting);
     bool IsShowingGossip(uint64 Revision) const;
+    void SelectDisplayedQuest(uint32 QuestId, uint64 Revision);
+    void SelectDisplayedOption(uint32 OptionId, uint64 Revision);
     void ShowGossipConfirmation(const FString& Text, uint32 Money, FSimpleDelegate OnAccept);
     bool CancelConfirmation();
     bool IsConfirmingGossip() const;
@@ -61,13 +63,15 @@ public:
 private:
     FSlateBrush Background[4];
     FSlateBrush AutoAcceptBottomRight;
-    FSlateBrush PanelHighlight, CloseHighlight, AvailableIcon, ActiveIcon, IncompleteIcon, GossipIcon, Book, GreetingFooter, SectionDivider;
+    FSlateBrush PanelHighlight, CloseHighlight, ActiveIcon, IncompleteIcon, GossipIcon, Book, GreetingFooter, SectionDivider;
+    FSlateBrush AvailableQuestIcons[3];
     FSlateBrush ItemNameFrame, SelectedItemHighlight, MoneyIcons[3];
     FSlateBrush ScrollKnob, ScrollArrowHighlight[2];
     FButtonStyle ScrollArrowStyle[2];
     FButtonStyle PanelStyle, CloseStyle, RowStyle, ItemStyle;
     TSharedRef<SWidget> PanelButton(const FString& Label, FOnClicked Action, float Width = 78.f, bool bClose = false, TAttribute<bool> Enabled = true);
-    TSharedRef<SWidget> GossipRow(const FString& Label, const FSlateBrush* Icon, FOnClicked Action, bool bEnabled = true);
+    TSharedRef<SWidget> GossipRow(const FString& Label, const FSlateBrush* Icon, FOnClicked Action,
+        bool bEnabled = true, float IconIntensity = 1.f);
     enum class EItemGroup { Required, Choice, Fixed };
     TSharedRef<SWidget> ItemButton(const FWowQuestRewardItem& Item, EItemGroup Group, int32 Index);
     void AddItemGrid(const TArray<FWowQuestRewardItem>& Items, EItemGroup Group, float Left, float Top);
@@ -75,7 +79,7 @@ private:
     FString Label(const TCHAR* Key, const TCHAR* Fallback) const;
     TMap<uint32,TSharedPtr<class FDeferredCleanupSlateBrush>> ItemIcons;
     TSharedPtr<class FDeferredCleanupSlateBrush> RewardSpellIcon;
-    void SetQuestApiActive(bool bActive);
+    void SetQuestApiActive(bool bActive, uint64 MenuRevision = 0);
     TWeakObjectPtr<class UWowUIManager> ItemUI;
     TWeakObjectPtr<class UWowConnectionManager> ItemConnection;
     TSharedRef<class STextBlock> WrappedText(const FString& Text,const FTextBlockStyle& Style,float Width) const;

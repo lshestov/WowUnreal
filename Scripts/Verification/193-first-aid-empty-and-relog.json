@@ -35,7 +35,7 @@
     {"op":"wait_world","timeout":140},
     {"op":"wait_floor","timeout":80},
     {"op":"lua","code":"assert(UnitName('player'):match('^Uiq')); function QAFirstAidRank() for i=1,GetNumSkillLines() do local name,_,_,rank,_,_,maximum=GetSkillLineInfo(i); if name==GetSpellInfo(3273) then return rank,maximum end end end; function QARecipe(id) local expected=GetSpellInfo(id); for i=1,GetNumTradeSkills() do if GetTradeSkillInfo(i)==expected then return i end end end; assert(IsSpellKnown(3273) and IsSpellKnown(3276) and QAFirstAidRank()==41 and GetItemCount(2581)==1 and GetItemCount(2589)==0); print('QA_MOVE profession-reopened'); CastSpell(assert(FindSpellBookSlotByID(3273)),'spell')"},
-    {"op":"lua_wait","condition":"TradeSkillFrame and TradeSkillFrame:IsVisible() and QARecipe(3276) and GetTradeSkillItemLink(QARecipe(3276))","timeout":12},
+    {"op":"lua_wait","condition":"(function() if not TradeSkillFrame or not TradeSkillFrame:IsVisible() then return false end; local row=QARecipe(3276); local link=row and GetTradeSkillItemLink(row); return link and link:find('|Hitem:2581:',1,true) end)()","timeout":12},
     {"op":"lua","code":"TradeSkillFrame_SetSelection(assert(QARecipe(3276))); local name,skill,maximum=GetTradeSkillLine(); assert(name==GetSpellInfo(3273) and skill==41 and maximum==75); local _,_,needed,owned=GetTradeSkillReagentInfo(QARecipe(3276),1); assert(needed==2 and owned==0 and not (TradeSkillCreateButton:IsEnabled()==1 or TradeSkillCreateButton:IsEnabled()==true)); assert(GetTradeSkillItemLink(QARecipe(3276)):find('item:2581:',1,true))"},
     {"op":"capture","name":"02-reopened-learned-profession"}
   ]

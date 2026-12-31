@@ -1275,14 +1275,14 @@ uses the stationary Chopper.
 ### Remaining direct calls after the quest dialog checks
 
 The same 2,796 source fragments contain 17,019 direct calls to 3,957
-names. Of the 289 globals in the first classified list, 147 still
+names. Of the 289 globals in the first classified list, 128 still
 lack functions in this HUD snapshot. Their original classifications
 are useful for choosing tests.
 
 | Original caller classification | Names |
 | --- | ---: |
 | Requires another service or feature | 72 |
-| Uses a different route in this client | 38 |
+| Uses a different route in this client | 19 |
 | Outside the current Windows sample | 25 |
 | Conditional on a specific interaction | 7 |
 | Lua callbacks | 5 |
@@ -1869,6 +1869,47 @@ The Slate button, `IsQuestCompletable` and outgoing request share this
 check. Only the final Continue sends 018C. The Editor test also clicks
 before Slate refreshes, moves a stack into a visible bank slot, checks
 an equipped item and exercises a server refusal.
+
+### Quest menus and paid options
+
+The two quest lists and the gossip window expose 19 more stock Lua functions.
+They use the same rows, greeting, item requirements and selection path as the
+visible dialog. AzerothCore can send icon 4 for both stages of an accepted
+quest. Check the journal state before displaying a gold question mark. The
+quest template also retains both required faction IDs and the player kill
+count, so these rows cannot be mistaken for quests without objectives.
+
+Windows checks 448–450 compare Wanted poster 181147 at levels 27 and 28 and
+the blue daily marker on 11945. The low-level label appears only at 28.
+Checks 452 and 453 exercise both the quest list and the combined gossip
+menu. Rathiel still requires the two heads. Utaik's question mark changes
+from gray to gold when the last objective is met.
+
+Check 454 starts with a balance below Behsten's fee, then cancels and
+confirms the paid choice. Only explicit confirmation with enough money
+sends the selection. The server charged 100,000 copper once. Choosing a
+gossip option retires the old menu. A repeated quest request can be tried
+manually after two seconds or a matching rejection. Check 54 covers binding
+at the inn, the merchant and reopening the conversation in Goldshire.
+
+### Empty recipe searches and profession links
+
+Check 451 searches both personal and linked Blacksmithing lists for Copper
+Bar, then filters Copper Bracers by required character level 2. Their item
+level is 7. Linen Cloth finds Rough Weightstone through its second
+reagent. Silverleaf clears the details and clearing the search restores
+the selection. The stock selection handler
+compares the maximum output even for index zero. Build 12340 returns a pair
+of ones for this case and for a header.
+
+Check 410 uses a regular click followed by Shift-click on the large icon.
+Enchant Bracer - Minor Health inserts an enchant link without starting a
+cast. A cached Runed Copper Rod links to the product. A pending template
+can yield an enchant link until the item reply arrives. Checks 191–193
+wait for the actual First Aid product and cover a trainer, a batch and
+another login. The Development input probe keeps a simulated modifier
+held across changes of viewport focus until its explicit key-up. Check
+440 repeats the item links with an open chat editor on the reward panel.
 
 ## Remaining compatibility work
 

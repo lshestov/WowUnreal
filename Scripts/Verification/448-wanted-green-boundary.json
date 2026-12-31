@@ -1,0 +1,150 @@
+{
+  "description": "At character level 27, inspect the visible level-21 Wanted Poster quest row and open its original offer by clicking the rendered label.",
+  "qaRace": 5,
+  "qaClass": 1,
+  "qaLevel": 27,
+  "qaGm": false,
+  "qaPosition": {
+    "map": 530,
+    "x": 7572.2,
+    "y": -6875.6,
+    "z": 96.03,
+    "facing": 4.107
+  },
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "wanted-poster-use",
+      "phase": "poster",
+      "direction": "tx",
+      "opcode": "00B1",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "wanted-poster-gossip",
+      "phase": "poster",
+      "direction": "rx",
+      "opcode": "017D",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 71,
+      "maxBytes": 71
+    },
+    {
+      "name": "wanted-row-queries-offer",
+      "phase": "offer",
+      "direction": "tx",
+      "opcode": "0186",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 13,
+      "maxBytes": 13
+    },
+    {
+      "name": "wanted-group-details",
+      "phase": "offer",
+      "direction": "rx",
+      "opcode": "0188",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "offer-not-accepted",
+      "phase": "offer",
+      "direction": "tx",
+      "opcode": "0189",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 530,
+      "timeout": 110
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "time",
+      "minutes": 720
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('questfadingdisable','1'); ClearTarget(); assert(UnitLevel('player')==27); print('QA_MOVE poster')"
+    },
+    {
+      "op": "click_world_object",
+      "entry": 181147,
+      "nativeMouse": true,
+      "timeout": 20
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "This sign contains various announcements and notices of rewards.",
+      "timeout": 18
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Wanted: Knucklerot and Luzran",
+      "timeout": 18,
+      "enabled": true
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetNumGossipAvailableQuests()==1 and select('#',GetGossipAvailableQuests())==5); local title,level,trivial,daily,repeatable=GetGossipAvailableQuests(); assert(title=='Wanted: Knucklerot and Luzran' and level==21 and trivial==nil and daily==nil and repeatable==nil and not UnitExists('target'))"
+    },
+    {
+      "op": "capture",
+      "name": "01-poster-at-green-boundary"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE offer')"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Wanted: Knucklerot and Luzran",
+      "label": "choose-wanted-poster-row",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog",
+      "id": 9156,
+      "timeout": 18
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Quest Objectives",
+      "timeout": 18
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetNumGossipAvailableQuests()==0 and select('#',GetGossipAvailableQuests())==0)"
+    },
+    {
+      "op": "capture",
+      "name": "02-original-wanted-quest-offer"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Decline",
+      "label": "decline-wanted-quest",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 10
+    }
+  ]
+}

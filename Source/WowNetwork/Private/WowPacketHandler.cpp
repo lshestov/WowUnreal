@@ -553,9 +553,10 @@ void FWowPacketHandler::HandleQuestQueryResponse(FPacketReader& R)
     FWowQuestTemplate Q; Q.Id=R.ReadU32(); if(Q.Id&0x80000000) return;
     if(!R.CanRead(100+80+60+16)) return;
     R.ReadU32(); Q.Level=int32(R.ReadU32()); Q.MinLevel=R.ReadU32(); Q.Zone=int32(R.ReadU32()); Q.Type=R.ReadU32(); Q.Group=R.ReadU32();
-    R.Skip(20); Q.XPDifficulty=R.ReadU32(); Q.Money=int32(R.ReadU32());
+    for (auto& FactionId : Q.ObjectiveFactionId) { FactionId = R.ReadU32(); R.ReadU32(); }
+    R.ReadU32(); Q.XPDifficulty=R.ReadU32(); Q.Money=int32(R.ReadU32());
     Q.MaxLevelMoney=R.ReadU32(); Q.RewardSpell=R.ReadU32(); Q.RewardSpellCast=R.ReadU32(); Q.Honor=R.ReadU32(); Q.HonorMultiplier=R.ReadFloat();
-    Q.SourceItemId=R.ReadU32(); Q.Flags=R.ReadU32(); Q.TitleId=R.ReadU32(); R.ReadU32(); Q.Talents=R.ReadU32(); Q.ArenaPoints=R.ReadU32(); R.ReadU32();
+    Q.SourceItemId=R.ReadU32(); Q.Flags=R.ReadU32(); Q.TitleId=R.ReadU32(); Q.RequiredPlayerKills=R.ReadU32(); Q.Talents=R.ReadU32(); Q.ArenaPoints=R.ReadU32(); R.ReadU32();
     for(int32 I=0;I<4;++I) { FWowQuestRewardItem Item; Item.ItemId=R.ReadU32(); Item.Count=R.ReadU32(); if(Item.ItemId) Q.Rewards.Add(Item); }
     for(int32 I=0;I<6;++I) { FWowQuestRewardItem Item; Item.ItemId=R.ReadU32(); Item.Count=R.ReadU32(); if(Item.ItemId) Q.Choices.Add(Item); }
     for(auto& Id:Q.RewardFactionId) Id=R.ReadU32();

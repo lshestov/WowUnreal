@@ -663,6 +663,7 @@ public:
     void UpdateAreaSpiritHealer();
     void ResetAreaSpiritHealer();
     void CloseGossip();
+    const FWowGossipQuest* ClaimGossipQuestSelection(uint64 Revision, uint32 QuestId, double NowSeconds);
 
     void RequestLetterText(uint64 Guid);
     const FString* FindLetterText(uint64 Guid) const { return LetterTexts.Find(Guid); }

@@ -217,6 +217,32 @@ bool FHudMinimapWorldEntry::RunTest(const FString&)
     TestTrue(TEXT("Outdoor minimap tiles do not sample the opposite edge across the void"),
         OutlandSeam.IsSet() && OutlandSeam->R == 0 && OutlandSeam->G == 0 && OutlandSeam->B == 0);
     TestTrue(TEXT("The nearby Hellfire shore remains textured"), HasMapArt(128, 246));
+
+    const auto MoveMinimap = [&](uint32 MapId, const FVector& Position)
+    {
+        Packets.CurrentMapId = MapId;
+        Player.Movement.Position = Position;
+        Pawn->SetActorLocation(FWowCoordinate::WowToUE(Position));
+        Renderer.Tick(World);
+    };
+    Frames.MinimapZoom = 5;
+    MoveMinimap(530, FVector(12947.4, -6893.31, 5.68398));
+    TestTrue(TEXT("Quel'Danas loads the original Expansion01 map44_07 on the first frame"),
+        Loaded(TEXT("055ebca5e0041b8c4c42e0bd152ea062.blp")));
+    TestTrue(TEXT("The island minimap draws the original terrain near the player"), HasMapArt(170, 128));
+
+    // The positions lie on either side of the row 09/10 boundary, in column 45, at two ordinary creature spawns.
+    MoveMinimap(530, FVector(11736.2, -7094.91, 25.1708));
+    TestTrue(TEXT("The original Expansion01 map45_09 loads just before the boundary"),
+        Loaded(TEXT("9aacbba2fb4caec93fc501993a87d3f6.blp")));
+    MoveMinimap(530, FVector(11732.2, -7073.28, 25.2117));
+    TestTrue(TEXT("The same lookup loads the ordinary two-digit Expansion01 map45_10 across the boundary"),
+        Loaded(TEXT("d4dedc6b1b064a5dd3e4c9dcc435f672.blp")));
+
+    // The original development directory has a padded X even with a two-digit Y.
+    MoveMinimap(451, FVector(2933.33333, 12533.33333, 100));
+    TestTrue(TEXT("The original development map08_26 loads with a leading zero in X"),
+        Loaded(TEXT("8de3eb895be8ead1a997b4bd6cf7b877.blp")));
     return true;
 }
 #endif

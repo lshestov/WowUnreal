@@ -1,6 +1,8 @@
 #include "Widgets/SWowQuestDialog.h"
 #include "WowQuestItemTooltip.h"
+#include "WowQuestMenuUi.h"
 #include "WowQuestRewardUi.h"
+#include "WowUiText.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SOverlay.h"
 #include "Brushes/SlateNoResource.h"
@@ -220,7 +222,9 @@ void SWowQuestDialog::SetPresentation(UWowUIManager& UI, const FString& Name, ui
     Load(CloseStyle.Pressed,TEXT("Interface\\Buttons\\UI-Panel-MinimizeButton-Down"));
     Load(CloseHighlight,TEXT("Interface\\Buttons\\UI-Panel-MinimizeButton-Highlight"),false,true);
     Load(RowStyle.Hovered,TEXT("Interface\\QuestFrame\\UI-QuestTitleHighlight"),false,true);
-    Load(AvailableIcon,TEXT("Interface\\GossipFrame\\AvailableQuestIcon"));
+    static_assert(UE_ARRAY_COUNT(AvailableQuestIcons) == UE_ARRAY_COUNT(WowQuestMenuUi::AvailableIcons));
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(AvailableQuestIcons); ++Index)
+        Load(AvailableQuestIcons[Index], WowQuestMenuUi::AvailableIcons[Index]);
     Load(ActiveIcon,TEXT("Interface\\GossipFrame\\ActiveQuestIcon"));
     Load(IncompleteIcon,TEXT("Interface\\GossipFrame\\IncompleteQuestIcon"));
     Load(GossipIcon,TEXT("Interface\\GossipFrame\\GossipGossipIcon"));
@@ -309,11 +313,16 @@ void SWowQuestDialog::PrepareItems(UWowUIManager& UI, UWowConnectionManager* Con
     Prepare(Quest.ChoiceRewards);
 }
 
-void SWowQuestDialog::SetQuestApiActive(bool bActive)
+void SWowQuestDialog::SetQuestApiActive(bool bActive, uint64 MenuRevision)
 {
     if (auto* VM = ItemUI.IsValid() ? ItemUI->GetLuaVM() : nullptr)
         if (auto* Context = VM->GetState() ? WowLuaApi::GetContext(VM->GetState()) : nullptr)
+        {
             Context->bQuestDialogActive = bActive;
+            Context->ShownQuestMenuRevision = MenuRevision;
+            if (MenuRevision) Context->ShownQuestMenuWidget = SharedThis(this);
+            else Context->ShownQuestMenuWidget.Reset();
+        }
 }
 
 FString SWowQuestDialog::Label(const TCHAR* Key, const TCHAR* Fallback) const
@@ -498,13 +507,15 @@ TSharedRef<STextBlock> SWowQuestDialog::ParchmentText(const FString& Text,const 
     return Block;
 }
 
-TSharedRef<SWidget> SWowQuestDialog::GossipRow(const FString& Label,const FSlateBrush* Icon,FOnClicked Action,bool bEnabled)
+TSharedRef<SWidget> SWowQuestDialog::GossipRow(const FString& Label,const FSlateBrush* Icon,FOnClicked Action,
+    bool bEnabled, float IconIntensity)
 {
     return SNew(SButton).ButtonStyle(&RowStyle).ContentPadding(FMargin(0,1)).IsEnabled(bEnabled)
         .HAlign(HAlign_Fill).VAlign(VAlign_Center).OnClicked(Action)
         [SNew(SHorizontalBox)
             +SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Top).Padding(3,0,1,0)
-                [SNew(SBox).WidthOverride(16).HeightOverride(16)[SNew(SImage).Image(Icon)]]
+                [SNew(SBox).WidthOverride(16).HeightOverride(16)
+                    [SNew(SImage).Image(Icon).ColorAndOpacity(FLinearColor(IconIntensity,IconIntensity,IconIntensity))]]
             +SHorizontalBox::Slot().FillWidth(1.f)
                 [ParchmentText(Label,RowText,275)]];
 }
@@ -565,12 +576,12 @@ void SWowQuestDialog::CompleteCurrentQuest()
     if (bIsRewardDialog && CurrentQuest.QuestId && GetVisibility()==EVisibility::Visible) OnCompleteClicked();
 }
 
-void SWowQuestDialog::ShowGossip(const FWowGossipMenu& Menu)
+void SWowQuestDialog::ShowGossip(const FWowGossipMenu& Menu, int32 PlayerLevel)
 {
     ResetOfferReveal();
     ClearConfirmation();
     ShownGossipRevision = Menu.Revision;
-    SetQuestApiActive(false);
+    SetQuestApiActive(false, Menu.Revision);
     if (ItemUI.IsValid()) WowQuestItemTooltip::Hide(*ItemUI.Get());
     ContentArea->ScrollToStart();
     CurrentQuest=FWowQuestDetails();
@@ -586,9 +597,21 @@ void SWowQuestDialog::ShowGossip(const FWowGossipMenu& Menu)
 
     auto AddQuestRow = [&](const FWowGossipQuest& Quest)
     {
+        const bool bActive = Quest.IsActive();
+        const bool bTrivial = WowQuestMenuUi::IsTrivial(Quest.Level, PlayerLevel);
+        const FString Title = bTrivial ? WowUiPlainText(Label(TEXT("TRIVIAL_QUEST_DISPLAY"),
+            TEXT("%s (low level)")).Replace(TEXT("%s"), *Quest.Title)) : Quest.Title;
+        const auto* Icon = bActive ? (Quest.IsComplete() ? &ActiveIcon : &IncompleteIcon)
+            : &AvailableQuestIcons[WowQuestMenuUi::AvailableIconIndex(Quest)];
+        const float Intensity = WowQuestMenuUi::IconIntensity(bTrivial, bActive && Menu.bQuestList);
         ContentArea->AddSlot().Padding(0,0,0,Menu.bQuestList ? 2 : 3)
-            [GossipRow(Quest.Title, Quest.IsComplete() ? &ActiveIcon : Quest.IsActive() ? &IncompleteIcon : &AvailableIcon,
-            FOnClicked::CreateLambda([this,Id=Quest.Id](){OnGossipQuest.ExecuteIfBound(Id); return FReply::Handled();}))];
+            [GossipRow(Title, Icon,
+            FOnClicked::CreateLambda([this,Id=Quest.Id,Revision=Menu.Revision]()
+            {
+                SelectDisplayedQuest(Id, Revision);
+                return FReply::Handled();
+            }),
+            true, Intensity)];
     };
     if (Menu.bQuestList)
     {
@@ -616,7 +639,7 @@ void SWowQuestDialog::ShowGossip(const FWowGossipMenu& Menu)
         ContentArea->AddSlot().Padding(0,0,0,3)[GossipRow(Option.Text,&GossipIcon,
             FOnClicked::CreateLambda([this,Id=Option.Id,Revision=Menu.Revision]
             {
-                OnGossipOption.ExecuteIfBound(Id, Revision);
+                SelectDisplayedOption(Id, Revision);
                 return FReply::Handled();
             }), !Option.bCoded)];
     ButtonArea->AddSlot().FillWidth(1)[SNew(SSpacer)];
@@ -636,6 +659,16 @@ void SWowQuestDialog::UpdateGossipGreeting(const FString& Greeting)
 bool SWowQuestDialog::IsShowingGossip(uint64 Revision) const
 {
     return Revision && ShownGossipRevision == Revision && GetVisibility().IsVisible();
+}
+
+void SWowQuestDialog::SelectDisplayedQuest(uint32 QuestId, uint64 Revision)
+{
+    if (IsShowingGossip(Revision) && !IsConfirming()) OnGossipQuest.ExecuteIfBound(QuestId);
+}
+
+void SWowQuestDialog::SelectDisplayedOption(uint32 OptionId, uint64 Revision)
+{
+    if (IsShowingGossip(Revision) && !IsConfirming()) OnGossipOption.ExecuteIfBound(OptionId, Revision);
 }
 
 bool SWowQuestDialog::IsConfirmingGossip() const

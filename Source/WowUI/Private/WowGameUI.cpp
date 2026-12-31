@@ -1,5 +1,6 @@
 #include "WowGameUI.h"
 #include "WowUiText.h"
+#include "WowQuestMenuReadiness.h"
 #include "Formats/Dbc/DbcStore.h"
 #include "Widgets/SWowLootWindow.h"
 #include "Widgets/SWowTradeWindow.h"
@@ -13,6 +14,7 @@
 #include "Engine/World.h"
 #include "WowConnectionManager.h"
 #include "Engine/Engine.h"
+#include "HAL/PlatformTime.h"
 #include "Engine/GameViewportClient.h"
 #include "Widgets/Layout/SConstraintCanvas.h"
 #include "Framework/Application/SlateApplication.h"
@@ -207,7 +209,11 @@ void UWowGameUI::ShowGossip(const FWowGossipMenu& Menu)
     if (!QuestDialog) return;
     auto DisplayMenu = Menu;
     DisplayMenu.Greeting = FormatNpcText(Menu.Greeting, ConnectionManager);
-    QuestDialog->ShowGossip(DisplayMenu);
+    if (ConnectionManager)
+        for (auto& Row : DisplayMenu.Quests)
+            if (Row.IsActive()) Row.Icon = WowQuestMenuUi::IsComplete(ConnectionManager->PacketHandler, Row.Id) ? 4 : 3;
+    const auto* Player = ConnectionManager ? ConnectionManager->PacketHandler.EntityManager.GetLocalPlayer() : nullptr;
+    QuestDialog->ShowGossip(DisplayMenu, Player ? Player->GetLevel() : 0);
 }
 
 void UWowGameUI::UpdateGossipGreeting(const FString& Text)
@@ -218,16 +224,19 @@ void UWowGameUI::UpdateGossipGreeting(const FString& Text)
 
 void UWowGameUI::SelectGossipQuest(uint32 Id)
 {
-    if (!ConnectionManager) return;
-    const auto& Menu=ConnectionManager->PacketHandler.GossipMenu;
-    const auto* Quest=Menu.Quests.FindByPredicate([Id](const auto& Q){return Q.Id==Id;});
+    if (!ConnectionManager || ConnectionManager->GetState() != EWowSessionState::WorldInGame ||
+        !QuestDialog || QuestDialog->IsConfirmingGossip()) return;
+    auto& Handler = ConnectionManager->PacketHandler;
+    const auto& Menu = Handler.GossipMenu;
+    if (!QuestDialog->IsShowingGossip(Menu.Revision)) return;
+    const auto* Quest = Handler.ClaimGossipQuestSelection(Menu.Revision, Id, FPlatformTime::Seconds());
     if (!Quest) return;
-    if (Quest->IsActive())
+    if (Quest->IsActive() || (!Menu.bQuestList && Quest->Icon == 0))
     {
+        ConnectionManager->SendQuestComplete(Menu.Guid, Id);
         TriggerQuestCompletionTutorial(GetWorld(), ConnectionManager);
-        ConnectionManager->SendQuestComplete(Menu.Guid,Id);
     }
-    else ConnectionManager->SendQuestQuery(Menu.Guid,Id);
+    else ConnectionManager->SendQuestQuery(Menu.Guid, Id);
 }
 
 void UWowGameUI::SelectGossipOption(uint32 Id)
@@ -237,9 +246,10 @@ void UWowGameUI::SelectGossipOption(uint32 Id)
 
 void UWowGameUI::OnGossipOption(uint32 Id, uint64 Revision)
 {
-    if (!ConnectionManager || !QuestDialog || !QuestDialog->IsShowingGossip(Revision) || QuestDialog->IsConfirmingGossip()) return;
+    if (!ConnectionManager || ConnectionManager->GetState() != EWowSessionState::WorldInGame ||
+        !QuestDialog || !QuestDialog->IsShowingGossip(Revision) || QuestDialog->IsConfirmingGossip()) return;
     const auto& Menu = ConnectionManager->PacketHandler.GossipMenu;
-    if (Menu.Revision != Revision || Menu.bConfirmationSubmitted) return;
+    if (!Menu.CanSelectRow(Revision, FPlatformTime::Seconds())) return;
     const auto* Option = Menu.Options.FindByPredicate([Id](const FWowGossipOption& Row) { return Row.Id == Id; });
     if (!Option || Option->bCoded) return;
 
@@ -259,7 +269,12 @@ void UWowGameUI::SubmitGossipOption(uint32 Id, uint64 Revision, bool bConfirmed)
         !QuestDialog || !QuestDialog->IsShowingGossip(Revision)) return;
 
     const auto Result = ConnectionManager->PacketHandler.SubmitGossipOption(Revision, Id, bConfirmed);
-    if (Result == EWowGossipSelectionResult::NotEnoughMoney)
+    if (Result == EWowGossipSelectionResult::Sent && QuestDialog->IsShowingGossip(Revision))
+    {
+        // Hide the consumed chooser and keep its GUID for service replies.
+        HideQuestDialog();
+    }
+    else if (Result == EWowGossipSelectionResult::NotEnoughMoney)
     {
         auto* GameInstance = GetWorld() ? GetWorld()->GetGameInstance() : nullptr;
         auto* UI = GameInstance ? GameInstance->GetSubsystem<UWowUIManager>() : nullptr;

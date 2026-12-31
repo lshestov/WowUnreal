@@ -1,0 +1,229 @@
+{
+  "description": "Use the Blizzard Blacksmithing search on one temporary character. Exact and ranged input compare required character levels. A case-insensitive reagent search finds Copper Bracers in both the learned list and the character’s read-only profession link.",
+  "qaRace": 1,
+  "qaClass": 8,
+  "qaLevel": 10,
+  "qaGm": true,
+  "qaPosition": {
+    "map": 0,
+    "x": -9463.28,
+    "y": 64.49,
+    "z": 56.5,
+    "facing": 0
+  },
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "profession-opening-and-filters-do-not-cast",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 110
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 40
+    },
+    {
+      "op": "time",
+      "minutes": 720
+    },
+    {
+      "op": "lua",
+      "code": "local who=UnitName('player')\nassert(who and who:match('^Uiq[a-z]+$') and not UnitIsDeadOrGhost('player'))\nfunction QA56Command(command)\n    ClearTarget()\n    assert(UnitName('player')==who and not UnitExists('target'))\n    SendChatMessage(command,'SAY')\nend\nfunction QA56Rank(profession)\n    for i=1,GetNumSkillLines() do\n        local name,_,_,rank=GetSkillLineInfo(i)\n        if name==profession then return rank end\n    end\nend\nfunction QA56Recipe(spell)\n    local wanted=GetSpellInfo(spell)\n    for i=1,GetNumTradeSkills() do\n        local name,kind=GetTradeSkillInfo(i)\n        if name==wanted and kind~='header' then return i end\n    end\nend\nfunction QA56Levels(minimum,maximum)\n    local lo,hi=GetTradeSkillItemLevelFilter()\n    return lo==minimum and hi==maximum\nend\nfunction QA56KnownTemplates()\n    local _,_,_,bracersIlvl,bracersReq=GetItemInfo(2853)\n    local _,_,_,beltIlvl,beltReq=GetItemInfo(2851)\n    local row=QA56Recipe(2663)\n    return bracersIlvl==7 and bracersReq==2 and beltIlvl==11 and beltReq==6\n        and row and GetTradeSkillReagentInfo(row,1)=='Copper Bar'\nend"
+    },
+    {
+      "op": "lua",
+      "code": "QA56Command('.learn 2018')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "FindSpellBookSlotByID(2018) and QA56Rank('Blacksmithing')==1",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "QA56Command('.setskill 164 75 75')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA56Rank('Blacksmithing')==75",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "if not IsSpellKnown(2661) then QA56Command('.learn 2661') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(2661)",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "if not IsSpellKnown(2663) then QA56Command('.learn 2663') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(2663)",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "QA56Command('.gm off')"
+    },
+    {
+      "op": "lua",
+      "code": "CastSpell(assert(FindSpellBookSlotByID(2018)),'spell')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "TradeSkillFrame and TradeSkillFrame:IsShown() and TradeSkillFrameEditBox:IsVisible() and not IsTradeSkillLinked() and QA56Recipe(2661) and QA56KnownTemplates()",
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "QA56OwnLink=assert(GetTradeSkillListLink()); print('QA_MOVE profession-own-filter')"
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillFrameEditBox",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "TradeSkillFrameEditBox:SetText(''); assert(TradeSkillFrameEditBox:HasFocus())"
+    },
+    {
+      "op": "input_text",
+      "text": "2"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA56Levels(2,2) and QA56Recipe(2663) and not QA56Recipe(2661) and TradeSkillSkillName:GetText()==GetSpellInfo(2663)",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "01-required-level-two-copper-bracers"
+    },
+    {
+      "op": "lua",
+      "code": "TradeSkillFrameEditBox:SetText('7')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA56Levels(7,7) and not QA56Recipe(2663)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "TradeSkillFrameEditBox:SetText('2-6')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA56Levels(2,6) and QA56Recipe(2663) and QA56Recipe(2661)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "TradeSkillFrameEditBox:SetText('CoPpEr BaR')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA56Levels(0,0) and QA56Recipe(2663) and QA56Recipe(2661) and GetTradeSkillItemNameFilter()=='CoPpEr BaR'",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "02-personal-copper-bar-filter"
+    },
+    {
+      "op": "lua",
+      "code": "TradeSkillFrameEditBox:ClearFocus(); print('QA_MOVE profession-linked-filter'); SetItemRef(assert(QA56OwnLink:match('|H([^|]+)|h')),QA56OwnLink,'LeftButton')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsTradeSkillLinked()==1 and not TradeSkillCreateButton:IsShown() and GetTradeSkillItemNameFilter()=='CoPpEr BaR' and QA56Recipe(2663)",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "03-linked-copper-bar-filter"
+    },
+    {
+      "op": "lua",
+      "code": "TradeSkillFrameEditBox:SetText('7')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA56Levels(7,7) and not QA56Recipe(2663) and IsTradeSkillLinked()==1",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "TradeSkillFrameEditBox:SetText('2')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA56Levels(2,2) and QA56Recipe(2663) and not QA56Recipe(2661) and IsTradeSkillLinked()==1",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "function QA56EmptyResults()\n    local first = GetFirstTradeSkill()\n    local lo,hi = GetTradeSkillNumMade(first)\n    return first==0 and GetNumTradeSkills()==0 and lo==1 and hi==1\n       and GetTradeSkillSelectionIndex()==0 and not TradeSkillSkillIcon:IsVisible()\n       and not TradeSkillReagent1:IsVisible() and not TradeSkillSkill1:IsVisible()\n       and not TradeSkillCreateButton:IsShown()\nend\nTradeSkillFrameEditBox:SetText('Linen Cloth')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA56Levels(0,0) and not QA56Recipe(2663) and not QA56Recipe(2661) and IsTradeSkillLinked()==1 and GetNumTradeSkills()==2 and GetTradeSkillInfo(GetFirstTradeSkill())=='Rough Weightstone' and TradeSkillSkillIcon:IsVisible() and (GetTradeSkillReagentInfo(GetFirstTradeSkill(),1)=='Linen Cloth' or GetTradeSkillReagentInfo(GetFirstTradeSkill(),2)=='Linen Cloth')",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "04-weightstone-reagent"
+    },
+    {
+      "op": "lua",
+      "code": "TradeSkillFrameEditBox:SetText('Silverleaf')"
+    },
+    {
+      "op": "lua_wait",
+      "timeout": 12,
+      "condition": "GetTradeSkillItemNameFilter()=='Silverleaf' and IsTradeSkillLinked()==1 and QA56EmptyResults()"
+    },
+    {
+      "op": "capture",
+      "name": "05-empty-results"
+    },
+    {
+      "op": "lua",
+      "code": "TradeSkillFrameEditBox:SetText('')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QA56Recipe(2663) and QA56Recipe(2661) and not TradeSkillCreateButton:IsShown() and TradeSkillSkillIcon:IsVisible() and GetTradeSkillSelectionIndex()>0",
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "06-restored-results"
+    },
+    {
+      "op": "lua",
+      "code": "CloseTradeSkill()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not TradeSkillFrame:IsShown() and GetNumTradeSkills()==0",
+      "timeout": 12
+    }
+  ]
+}

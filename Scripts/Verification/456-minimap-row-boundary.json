@@ -1,0 +1,95 @@
+{
+  "description": "Check the original minimap art on both sides of the Quel'Danas map45_09 to map45_10 boundary.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaPosition": {
+    "map": 530,
+    "x": 11736.2,
+    "y": -7094.91,
+    "z": 25.1708,
+    "facing": 4.36032
+  },
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 530,
+      "timeout": 110
+    },
+    {
+      "op": "assert_map",
+      "id": 530
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq')); SendChatMessage('.gm on','SAY')"
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 25
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        11736.2,
+        -7094.91,
+        25.1708
+      ],
+      "tolerance": 1,
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(Minimap:IsVisible() and IsOutdoors() and not IsFlying() and not IsSwimming()); QAIsleMap={zoom=Minimap:GetZoom(),rotate=GetCVar('rotateMinimap')}; SetCVar('rotateMinimap','0'); Minimap:SetZoom(5); assert(Minimap:GetZoom()==5)"
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "capture",
+      "name": "01-isle-row09"
+    },
+    {
+      "op": "lua",
+      "code": "SendChatMessage('.go xyz 11732.2 -7073.28 25.2117 530 4.45457','SAY')"
+    },
+    {
+      "op": "wait_world",
+      "map": 530,
+      "timeout": 30
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 25
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        11732.2,
+        -7073.28,
+        25.2117
+      ],
+      "tolerance": 0.75,
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "assert(Minimap:IsVisible() and IsOutdoors() and Minimap:GetZoom()==5)"
+    },
+    {
+      "op": "wait",
+      "seconds": 2
+    },
+    {
+      "op": "capture",
+      "name": "02-isle-row10"
+    },
+    {
+      "op": "lua",
+      "code": "Minimap:SetZoom(QAIsleMap.zoom); SetCVar('rotateMinimap',QAIsleMap.rotate); QAIsleMap=nil; SendChatMessage('.gm off','SAY')"
+    }
+  ]
+}

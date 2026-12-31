@@ -30,10 +30,18 @@
 #include "SceneView.h"
 #include "TextureResource.h"
 #include "UnrealClient.h"
+#include "WowAssetCache.h"
 #include "WowDoodadManager.h"
 #include "WowM2EmitterComponent.h"
 #include "WowSkyManager.h"
 #include "WowWorldManager.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Formats/Dbc/LightParamsDbc.h"
+#include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
+#include "Mpq/MpqManager.h"
+#endif
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowSkyM2Probe, Log, All);
 
@@ -82,7 +90,42 @@ TOptional<FSupportedModel> Supported(uint32 ID)
 {
     if (ID == 7) return FSupportedModel{TEXT("HellfireSkyBox"), 34};
     if (ID == 10) return FSupportedModel{TEXT("NetherstormSkyBox"), 41};
+    if (ID == 14) return FSupportedModel{TEXT("BladesedgeForestSkyBox"), 16};
     return {};
+}
+
+UWowM2EmitterComponent* BuildSkyProbeGeometry(AActor& Owner, const FWowSkyboxLayer& Layer,
+    FMpqManager* Mpq, FWowAssetCache* Cache)
+{
+    const auto Expected = Supported(Layer.Skybox.ID);
+    if (!Expected || FPaths::GetBaseFilename(Layer.Skybox.ModelPath).Compare(Expected->File, ESearchCase::IgnoreCase) != 0)
+    {
+        return nullptr;
+    }
+    const auto Model = FWowDoodadManager::GetOrParseM2(Layer.Skybox.ModelPath, Mpq);
+    if (!Model || !(Model->HeaderFlags & 0x10) || Model->RenderPasses.Num() != Expected->Batches
+        || Model->RenderPasses.ContainsByPredicate([](const auto& Pass) {
+        return Pass.TextureCount != 1 || Pass.TexCoord != 0 || !(Pass.Flags & 1) || (Pass.Flags & 8)
+            || (Pass.BlendMode != 0 && Pass.BlendMode != 2 && Pass.BlendMode != 4);
+    }))
+    {
+        return nullptr;
+    }
+    TArray<int32, TInlineAllocator<48>> Passes;
+    for (int32 Index = 0; Index < Model->RenderPasses.Num(); ++Index) Passes.Add(Index);
+    auto* Geometry = NewObject<UWowM2EmitterComponent>(&Owner, NAME_None, RF_Transient);
+    Owner.AddInstanceComponent(Geometry);
+    Geometry->ConfigureSkyProbe();
+    Geometry->SetWorldLocation(FVector::ZeroVector);
+    Geometry->RegisterComponent();
+    if (!Geometry->Initialize(Model, Mpq, Cache, 60.f, true, true, Passes)
+        || Geometry->GetGeometryCount() != Expected->Batches)
+    {
+        Owner.RemoveInstanceComponent(Geometry);
+        Geometry->DestroyComponent();
+        return nullptr;
+    }
+    return Geometry;
 }
 }
 
@@ -270,41 +313,16 @@ bool FWowSkyM2Probe::LoadModel(const FWowSkyboxLayer& Layer)
     if (FailedModels.Contains(ID)) return false;
     const auto* World = Owner.LiquidWorld.Get();
     if (!World || !World->GetMpqManager() || !World->GetAssetCache()) return false;
-    const auto Expected = Supported(ID);
     const double Started = FPlatformTime::Seconds();
-    if (!Expected || FPaths::GetBaseFilename(Layer.Skybox.ModelPath).Compare(Expected->File, ESearchCase::IgnoreCase) != 0)
+    auto* Geometry = BuildSkyProbeGeometry(Owner, Layer, World->GetMpqManager(), World->GetAssetCache());
+    if (!Geometry)
     {
-        FailedModels.Add(ID);
-        return false;
-    }
-    const auto Model = FWowDoodadManager::GetOrParseM2(Layer.Skybox.ModelPath, World->GetMpqManager());
-    if (!Model || !(Model->HeaderFlags & 0x10) || Model->RenderPasses.Num() != Expected->Batches
-        || Model->RenderPasses.ContainsByPredicate([](const auto& Pass) {
-        return Pass.TextureCount != 1 || Pass.TexCoord != 0 || !(Pass.Flags & 1) || (Pass.Flags & 8)
-            || (Pass.BlendMode != 0 && Pass.BlendMode != 2 && Pass.BlendMode != 4);
-    }))
-    {
-        FailedModels.Add(ID);
-        return false;
-    }
-    TArray<int32, TInlineAllocator<48>> Passes;
-    for (int32 Index = 0; Index < Model->RenderPasses.Num(); ++Index) Passes.Add(Index);
-    auto* Geometry = NewObject<UWowM2EmitterComponent>(&Owner, NAME_None, RF_Transient);
-    Owner.AddInstanceComponent(Geometry);
-    Geometry->ConfigureSkyProbe();
-    Geometry->SetWorldLocation(FVector::ZeroVector);
-    Geometry->RegisterComponent();
-    if (!Geometry->Initialize(Model, World->GetMpqManager(), World->GetAssetCache(), 60.f, true, true, Passes)
-        || Geometry->GetGeometryCount() != Expected->Batches)
-    {
-        Owner.RemoveInstanceComponent(Geometry);
-        Geometry->DestroyComponent();
         FailedModels.Add(ID);
         return false;
     }
     Models.Add(ID, Geometry);
     UE_LOG(LogWowSkyM2Probe, Display, TEXT("SKYM2_SOURCE id=%u batches=%d parseBuildMs=%.3f path=%s"),
-        ID, Expected->Batches, 1000. * (FPlatformTime::Seconds() - Started), *Layer.Skybox.ModelPath);
+        ID, Geometry->GetGeometryCount(), 1000. * (FPlatformTime::Seconds() - Started), *Layer.Skybox.ModelPath);
     return true;
 }
 
@@ -626,4 +644,92 @@ void FWowSkyM2Probe::Enqueue(const FView& View, bool bWithoutBase)
     UE_LOG(LogWowSkyM2Probe, Display, TEXT("SKYM2_COST ticket=%llu prepareMs=%.3f submitMs=%.3f"),
         Ticket, 1000. * (SubmittedAt - PreparedAt), 1000. * (FPlatformTime::Seconds() - SubmittedAt));
 }
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowSkyProbeBladesedgeForest, "WowUnreal.Lighting.SkyProbeBladesedgeForest",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowSkyProbeBladesedgeForest::RunTest(const FString&)
+{
+    FString Path;
+    FMpqManager Mpq;
+    if (!TestTrue(TEXT("Open the local 12340 data"),
+        FParse::Value(FCommandLine::Get(), TEXT("wowdata="), Path) && Mpq.Initialize(Path))) return false;
+
+    FLightDbc Lights;
+    FLightParamsDbc Parameters;
+    FLightSkyboxDbc Skyboxes;
+    const auto LoadDbc = [&](const TCHAR* Filename, auto& Table)
+    {
+        TArray<uint8> Bytes;
+        FDbcParser Parser;
+        return Mpq.ReadFile(Filename, Bytes) && Parser.Parse(Bytes) && Table.Load(Parser);
+    };
+    if (!TestTrue(TEXT("Read the original light, parameter and skybox tables"),
+        LoadDbc(TEXT("DBFilesClient\\Light.dbc"), Lights) &&
+        LoadDbc(TEXT("DBFilesClient\\LightParams.dbc"), Parameters) &&
+        LoadDbc(TEXT("DBFilesClient\\LightSkybox.dbc"), Skyboxes))) return false;
+
+    const auto* Forest = Skyboxes.GetById(14);
+    if (!TestNotNull(TEXT("The original forest skybox row exists"), Forest)) return false;
+    TestEqual(TEXT("The forest sky has no preserve-base flag"), Forest->Flags, 0u);
+    TestEqual(TEXT("The forest skybox path resolves to the local M2"), Forest->ModelPath,
+        FString(TEXT("Environments\\Stars\\BladesedgeForestSkyBox.m2")));
+
+    const auto Outland = Lights.GetByMap(530);
+    FWowZoneLighting Lighting;
+    const auto DrawAt = [&](const FVector& Position)
+    {
+        Lighting.Resolve(530, Outland, Position, Position);
+        return FWowSkyboxSelection::Select(Lighting, 0, 0,
+            [&](uint32 ID) { const auto* Row = Parameters.GetById(ID); return Row ? Row->SkyboxID : 0u; },
+            [&](uint32 ID) { return Skyboxes.GetById(ID); })
+            .BuildDrawPlan(true, [](const FWowSkyboxLayer&) { return true; });
+    };
+    const auto Mix = DrawAt(FVector(469.09375, 3319.26660, 193.82855));
+    if (!TestEqual(TEXT("Frame 10 requests Hellfire plus forest"), Mix.Layers.Num(), 2)) return false;
+    TestEqual(TEXT("Hellfire remains first at the entrance"), Mix.Layers[0].Skybox.ID, 7u);
+    TestEqual(TEXT("The forest sky is drawn over Hellfire"), Mix.Layers[1].Skybox.ID, 14u);
+    TestTrue(TEXT("The partial forest weight matches the independent DBC calculation"),
+        FMath::IsNearlyEqual(Mix.Layers[1].Weight, .412486f, .002f));
+    TestFalse(TEXT("Full Hellfire already suppresses the base in the overlap"), Mix.bDrawBase);
+    const auto Full = DrawAt(FVector(373.49219, 3408.86133, 183.48082));
+    if (!TestEqual(TEXT("Frame 11 has one full replacement"), Full.Layers.Num(), 1)) return false;
+    TestEqual(TEXT("Full forest replaces Hellfire"), Full.Layers[0].Skybox.ID, 14u);
+    TestEqual(TEXT("The replacement is full weight"), Full.Layers[0].Weight, 1.f);
+    TestFalse(TEXT("The full forest suppresses the procedural base"), Full.bDrawBase);
+    const auto Exit = DrawAt(FVector(-20.72852, 3778.30957, 140.81108));
+    TestTrue(TEXT("Frame 15 returns to a full Hellfire alone"), Exit.Layers.Num() == 1 &&
+        Exit.Layers[0].Skybox.ID == 7u && Exit.Layers[0].Weight == 1.f && !Exit.bDrawBase);
+
+    FWowAssetCache Cache;
+    auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+    if (!TestNotNull(TEXT("Test world"), World)) return false;
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    ON_SCOPE_EXIT { World->DestroyWorld(false); GEngine->DestroyWorldContext(World); };
+    auto* Owner = World->SpawnActor<AActor>();
+    if (!TestNotNull(TEXT("Test sky owner"), Owner)) return false;
+    auto WrongModel = Full.Layers[0];
+    WrongModel.Skybox.ModelPath = Mix.Layers[0].Skybox.ModelPath;
+    TestNull(TEXT("The forest ID rejects a different skybox model"), BuildSkyProbeGeometry(*Owner, WrongModel, &Mpq, &Cache));
+    auto WrongId = Full.Layers[0];
+    WrongId.Skybox.ID = 12;
+    TestNull(TEXT("Unverified IDs are still rejected"), BuildSkyProbeGeometry(*Owner, WrongId, &Mpq, &Cache));
+
+    auto* Geometry = BuildSkyProbeGeometry(*Owner, Full.Layers[0], &Mpq, &Cache);
+    if (!TestNotNull(TEXT("The runtime loader builds the forest from the authored M2, skin and textures"), Geometry))
+        return false;
+    TestEqual(TEXT("All sixteen authored passes have geometry"), Geometry->GetGeometryCount(), 16);
+    auto* Capture = NewObject<USceneCaptureComponent2D>(Owner);
+    Geometry->PrepareSkyProbe(Mix.Layers[1].Weight, 1, FRotator::ZeroRotator, 0, *Capture);
+    TestEqual(TEXT("At phase zero two alpha tracks hide their passes"), Capture->ShowOnlyComponents.Num(), 14);
+    for (const auto& Entry : Capture->ShowOnlyComponents)
+    {
+        const auto* Primitive = Entry.Get();
+        TestTrue(TEXT("Forest passes sort in the second layer's slot"), Primitive &&
+            Primitive->TranslucencySortPriority >= 64 && Primitive->TranslucencySortPriority < 128);
+    }
+    return true;
+}
+#endif
+
 #endif

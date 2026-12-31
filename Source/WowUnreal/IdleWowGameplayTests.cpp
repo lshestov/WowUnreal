@@ -275,9 +275,10 @@ bool FGameplayQuestTemplate::RunTest(const FString&)
 {
     FWowPacketHandler Handler; FWire Wire;
     Wire.Add(uint32(783)).Add(uint32(2)).Add(int32(1)).Add(uint32(1)).Add(int32(12)).Add(uint32(0)).Add(uint32(1));
-    for(int32 I=0; I<6; ++I) Wire.Add(uint32(0));
+    Wire.Add(uint32(72)).Add(int32(3000)).Add(uint32(76)).Add(int32(-3000)).Add(uint32(0)).Add(uint32(0));
     Wire.Add(int32(42)); for(int32 I=0; I<6; ++I) Wire.Add(uint32(0));
-    Wire.Add(uint32(0x1000)); for(int32 I=0; I<5; ++I) Wire.Add(uint32(0));
+    Wire.Add(uint32(0x1000)).Add(uint32(0)).Add(uint32(7));
+    for(int32 I=0; I<3; ++I) Wire.Add(uint32(0));
     for(int32 I=0; I<39; ++I) Wire.Add(uint32(0));
     Wire.Text("A Threat Within").Text("Speak with Marshal McBride.").Text("The server quest description.").Text("").Text("All objectives completed.");
     for(int32 I=0; I<4; ++I) Wire.Add(uint32(I==0?80:0)).Add(uint32(I==0?3:0)).Add(uint32(0)).Add(uint32(0));
@@ -287,6 +288,8 @@ bool FGameplayQuestTemplate::RunTest(const FString&)
     Handler.HandlePacket(WowOpcode::SMSG_QUEST_QUERY_RESPONSE,Wire.Data);
     const auto* Quest=Handler.QuestTemplates.Find(783);
     TestTrue(TEXT("Quest query retains real title, level, reward and objectives"),Quest && Quest->Title==TEXT("A Threat Within") && Quest->Level==1 && Quest->Money==42 && Quest->Flags==0x1000 && Quest->CreatureId[0]==80 && Quest->CreatureCount[0]==3 && Quest->ItemId[0]==6948 && Quest->ObjectiveText[0]==TEXT("Kobold slain"));
+    TestTrue(TEXT("Quest query retains both faction objectives and the player kill objective"), Quest &&
+        Quest->ObjectiveFactionId[0] == 72 && Quest->ObjectiveFactionId[1] == 76 && Quest->RequiredPlayerKills == 7);
     TestEqual(TEXT("Quest metadata notifies the journal"),Updates,1);
     Wire.Data.SetNum(100); Handler.HandlePacket(WowOpcode::SMSG_QUEST_QUERY_RESPONSE,Wire.Data);
     TestEqual(TEXT("Truncated query cannot replace valid metadata"),Updates,1);

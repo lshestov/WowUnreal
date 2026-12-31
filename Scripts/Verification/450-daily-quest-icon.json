@@ -1,0 +1,152 @@
+{
+  "description": "Verify Utaik's ordinary daily appears with its stock blue exclamation mark and precise 12340 gossip fields before opening quest 11945.",
+  "qaRace": 1,
+  "qaClass": 1,
+  "qaLevel": 72,
+  "qaGm": false,
+  "qaPosition": {
+    "map": 571,
+    "x": 3142.8,
+    "y": 4886.5,
+    "z": 3.13888,
+    "facing": 3.9
+  },
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "utaik-hello",
+      "phase": "daily-menu",
+      "direction": "tx",
+      "opcode": "017B",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "utaik-gossip",
+      "phase": "daily-menu",
+      "direction": "rx",
+      "opcode": "017D",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "daily-row-queries-offer",
+      "phase": "daily-offer",
+      "direction": "tx",
+      "opcode": "0186",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 13,
+      "maxBytes": 13
+    },
+    {
+      "name": "daily-details",
+      "phase": "daily-offer",
+      "direction": "rx",
+      "opcode": "0188",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "daily-offer-not-accepted",
+      "phase": "daily-offer",
+      "direction": "tx",
+      "opcode": "0189",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 571,
+      "timeout": 145
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "assert_map",
+      "id": 571,
+      "timeout": 10
+    },
+    {
+      "op": "time",
+      "minutes": 720
+    },
+    {
+      "op": "select_entry",
+      "entry": 26213,
+      "maxYards": 12,
+      "timeout": 25
+    },
+    {
+      "op": "approach",
+      "range": 3,
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('questfadingdisable','1'); assert(UnitName('target')=='Utaik' and UnitLevel('player')==72 and GetDailyQuestsCompleted()==0); print('QA_MOVE daily-menu')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Preparing for the Worst",
+      "timeout": 18,
+      "enabled": true
+    },
+    {
+      "op": "lua",
+      "code": "local function verify(...) local matched=0; for i=1,select('#',...),5 do local title,level,trivial,daily,repeatable=select(i,...); if title=='Preparing for the Worst' then assert(level==72 and trivial==nil and daily==1 and repeatable==nil); matched=matched+1 end end; assert(matched==1 and 5*GetNumGossipAvailableQuests()==select('#',...)) end; verify(GetGossipAvailableQuests())"
+    },
+    {
+      "op": "capture",
+      "name": "01-utaik-daily-icon"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE daily-offer')"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Preparing for the Worst",
+      "label": "choose-utaik-daily",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog",
+      "id": 11945,
+      "timeout": 16
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Quest Objectives",
+      "timeout": 18
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetNumGossipAvailableQuests()==0 and select('#',GetGossipAvailableQuests())==0)"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Decline",
+      "label": "decline-utaik-daily",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 10
+    }
+  ]
+}

@@ -224,6 +224,9 @@ void AWowGameplayController::BeginPlay()
         if(UIManager) UIManager->SetKeyResolver([WeakThis=TWeakObjectPtr<AWowGameplayController>(this)](const FKey& Key)->bool
         {
             if(WeakThis.IsValid() && (WeakThis->PressedBindingKeys.Contains(Key) || (!Key.IsModifierKey() && WeakThis->IsInputKeyDown(Key)))) return true;
+#if !UE_BUILD_SHIPPING
+            if (Key.IsModifierKey() && WeakThis.IsValid() && WeakThis->IsProbeModifierDown(Key)) return true;
+#endif
             if(!FSlateApplication::IsInitialized()) return false;
             const auto M=FSlateApplication::Get().GetModifierKeys();
             return (Key==EKeys::LeftShift && M.IsLeftShiftDown()) || (Key==EKeys::RightShift && M.IsRightShiftDown()) ||

@@ -155,6 +155,7 @@ private:
 #if !UE_BUILD_SHIPPING
     void MarkGameplayProbeWorldVerify();
     void ObserveGameplayProbeInput(bool bGamePaused);
+    bool IsProbeModifierDown(const FKey& Key) const;
     bool IsGameplayKeyboardConsumedByUi() const;
 #endif
     double LastUiMilliseconds=0;

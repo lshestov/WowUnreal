@@ -1,5 +1,5 @@
 {
-  "description": "Learn Enchanting on a disposable character. Cancel targeting through Escape and window close, check the realm refusal without a rod and make the rod while an enchant is pending. Apply Minor Health to the same bracers, inspect the permanent enchant, cancel replacement and verify no scroll or second charge.",
+  "description": "Learn Enchanting on a disposable character. Shift-click the enchant icon and the crafted rod icon into an active chat draft without sending either link. Cancel targeting through Escape and window close, check the realm refusal without a rod and make the rod while an enchant is pending. Apply Minor Health to the same bracers, inspect the permanent enchant, cancel replacement and verify no scroll or second charge.",
   "qaRace": 1,
   "qaClass": 8,
   "qaLevel": 10,
@@ -124,6 +124,54 @@
       "minCount": 0,
       "maxCount": 0,
       "phase": "enchant-replace"
+    },
+    {
+      "name": "enchant-icon-link-012E",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "enchant-icon-link"
+    },
+    {
+      "name": "enchant-icon-link-0095",
+      "direction": "tx",
+      "opcode": "0095",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "enchant-icon-link"
+    },
+    {
+      "name": "enchant-icon-link-0166",
+      "direction": "rx",
+      "opcode": "0166",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "enchant-icon-link"
+    },
+    {
+      "name": "enchant-icon-rod-012E",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "enchant-icon-rod"
+    },
+    {
+      "name": "enchant-icon-rod-0095",
+      "direction": "tx",
+      "opcode": "0095",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "enchant-icon-rod"
+    },
+    {
+      "name": "enchant-icon-rod-0166",
+      "direction": "rx",
+      "opcode": "0166",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "enchant-icon-rod"
     }
   ],
   "steps": [
@@ -152,7 +200,7 @@
     },
     {
       "op": "lua",
-      "code": "assert(UnitName('player'):match('^Uiq[a-z]+$') and UnitLevel('player') == 10 and not UnitIsDeadOrGhost('player'))\nassert(GetItemCount(10940) == 0 and GetItemCount(6218) == 0 and GetItemCount(2853) == 0)\nQAEnchantErrors = {}\nlocal listener = CreateFrame('Frame')\nlistener:RegisterEvent('UI_ERROR_MESSAGE')\nlistener:SetScript('OnEvent', function(_, _, message)\n    if type(message) == 'string' then\n        QAEnchantErrors[message] = (QAEnchantErrors[message] or 0) + 1\n    end\nend)\n\nfunction QAEnchantCommand(command)\n    ClearTarget()\n    assert(UnitName('player'):match('^Uiq[a-z]+$') and not UnitExists('target'))\n    SendChatMessage(command, 'SAY')\nend\n\n\nfunction QAEnchantRow(spell)\n    if not TradeSkillFrame or not TradeSkillFrame:IsVisible() then return end\n    for i = 1, GetNumTradeSkills() do\n        if GetTradeSkillInfo(i) == GetSpellInfo(spell) then return i end\n    end\nend\n\nfunction QAEnchantLink()\n    for i = 1, GetContainerNumSlots(0) do\n        if GetContainerItemID(0, i) == 2853 then\n            return GetContainerItemLink(0, i), i\n        end\n    end\nend\n\nfunction QAEnchantState(ready, dust, expectedEnchant)\n    local row = QAEnchantRow(7418)\n    if not row or GetTradeSkillSelectionIndex() ~= row or TradeSkillFrame.selectedSkill ~= row then return false end\n    local name, rank, max = GetTradeSkillLine()\n    if name ~= 'Enchanting' or rank < 1 or max ~= 75 then return false end\n    local recipe, _, count, _, verb = GetTradeSkillInfo(row)\n    if verb ~= 'Enchant' or count ~= dust or recipe ~= TradeSkillSkillName:GetText() then return false end\n    if TradeSkillCreateButton:GetText() ~= verb or not TradeSkillCreateButton:IsVisible()\n        or TradeSkillCreateAllButton:IsVisible() or TradeSkillInputBox:IsVisible() then return false end\n    local link, slot = QAEnchantLink()\n    if not link or tonumber(link:match('item:2853:(%d+):')) ~= expectedEnchant or slot ~= QAEnchantSlot then return false end\n    if GetTradeSkillItemLink(row) or not GetTradeSkillIcon(row) or GetItemCount(38679) ~= 0 then return false end\n    if GetItemCount(10940) ~= dust or GetItemCount(6218) ~= (ready and (dust == 3 and 1 or 2) or 0) then return false end\n    local reagent, _, required, held = GetTradeSkillReagentInfo(row, 1)\n    if reagent ~= 'Strange Dust' or required ~= 1 or held ~= dust then return false end\n    local tool, available = GetTradeSkillTools(row)\n    if tool ~= 'Runed Copper Rod' or available ~= (ready and 1 or nil) then return false end\n    local expected = ready and tool or RED_FONT_COLOR_CODE..tool..FONT_COLOR_CODE_CLOSE\n    return TradeSkillRequirementText:GetText() == expected and GetTradeskillRepeatCount() == 1\nend"
+      "code": "assert(UnitName('player'):match('^Uiq[a-z]+$') and UnitLevel('player') == 10 and not UnitIsDeadOrGhost('player'))\nassert(GetItemCount(10940) == 0 and GetItemCount(6218) == 0 and GetItemCount(2853) == 0)\nQAEnchantErrors = {}\nlocal listener = CreateFrame('Frame')\nlistener:RegisterEvent('UI_ERROR_MESSAGE')\nlistener:SetScript('OnEvent', function(_, _, message)\n    if type(message) == 'string' then\n        QAEnchantErrors[message] = (QAEnchantErrors[message] or 0) + 1\n    end\nend)\n\nfunction QAEnchantCommand(command)\n    ClearTarget()\n    assert(UnitName('player'):match('^Uiq[a-z]+$') and not UnitExists('target'))\n    SendChatMessage(command, 'SAY')\nend\n\n\nfunction QAEnchantRow(spell)\n    if not TradeSkillFrame or not TradeSkillFrame:IsVisible() then return end\n    for i = 1, GetNumTradeSkills() do\n        if GetTradeSkillInfo(i) == GetSpellInfo(spell) then return i end\n    end\nend\n\nfunction QAEnchantLink()\n    for i = 1, GetContainerNumSlots(0) do\n        if GetContainerItemID(0, i) == 2853 then\n            return GetContainerItemLink(0, i), i\n        end\n    end\nend\n\nfunction QAEnchantIconLink()\n    return format('|cffffd000|Henchant:7418|h[%s]|h|r', GetSpellInfo(7418))\nend\n\nfunction QAEnchantState(ready, dust, expectedEnchant)\n    local row = QAEnchantRow(7418)\n    if not row or GetTradeSkillSelectionIndex() ~= row or TradeSkillFrame.selectedSkill ~= row then return false end\n    local name, rank, max = GetTradeSkillLine()\n    if name ~= 'Enchanting' or rank < 1 or max ~= 75 then return false end\n    local recipe, _, count, _, verb = GetTradeSkillInfo(row)\n    if verb ~= 'Enchant' or count ~= dust or recipe ~= TradeSkillSkillName:GetText() then return false end\n    if TradeSkillCreateButton:GetText() ~= verb or not TradeSkillCreateButton:IsVisible()\n        or TradeSkillCreateAllButton:IsVisible() or TradeSkillInputBox:IsVisible() then return false end\n    local link, slot = QAEnchantLink()\n    if not link or tonumber(link:match('item:2853:(%d+):')) ~= expectedEnchant or slot ~= QAEnchantSlot then return false end\n    if GetTradeSkillItemLink(row) ~= QAEnchantIconLink() or not GetTradeSkillIcon(row) or GetItemCount(38679) ~= 0 then return false end\n    if GetItemCount(10940) ~= dust or GetItemCount(6218) ~= (ready and (dust == 3 and 1 or 2) or 0) then return false end\n    local reagent, _, required, held = GetTradeSkillReagentInfo(row, 1)\n    if reagent ~= 'Strange Dust' or required ~= 1 or held ~= dust then return false end\n    local tool, available = GetTradeSkillTools(row)\n    if tool ~= 'Runed Copper Rod' or available ~= (ready and 1 or nil) then return false end\n    local expected = ready and tool or RED_FONT_COLOR_CODE..tool..FONT_COLOR_CODE_CLOSE\n    return TradeSkillRequirementText:GetText() == expected and GetTradeskillRepeatCount() == 1\nend"
     },
     {
       "op": "lua",
@@ -255,6 +303,67 @@
       "op": "lua_wait",
       "condition": "QAEnchantState(false, 3, 0)",
       "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "assert(TradeSkillFrame.selectedSkill==QAEnchantRow(7418) and TradeSkillSkillIcon:IsVisible() and not SpellIsTargeting() and QAEnchantState(false, 3, 0))\nQAEnchantChatExpected=assert(QAEnchantIconLink())\nChatEdit_ActivateChat(ChatFrame1EditBox)\nChatFrame1EditBox:SetText('')\nassert(GetModifiedClick('CHATLINK')=='SHIFT-BUTTON1')\nprint('QA_MOVE enchant-icon-link')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not IsModifierKeyDown() and ChatEdit_GetActiveWindow()==ChatFrame1EditBox and ChatFrame1EditBox:IsVisible() and ChatFrame1EditBox:HasFocus()",
+      "timeout": 5
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillSkillIcon",
+      "nativeMouse": true,
+      "label": "plain-enchant-icon",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ChatEdit_GetActiveWindow()==ChatFrame1EditBox and ChatFrame1EditBox:IsVisible() and ChatFrame1EditBox:HasFocus() and ChatFrame1EditBox:GetText()=='' and not SpellIsTargeting()",
+      "timeout": 5
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsShiftKeyDown() and ChatEdit_GetActiveWindow()==ChatFrame1EditBox and ChatFrame1EditBox:IsVisible() and ChatFrame1EditBox:HasFocus()",
+      "timeout": 5
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillSkillIcon",
+      "nativeMouse": true,
+      "label": "enchant-icon-link",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsShiftKeyDown() and ChatFrame1EditBox:HasFocus() and ChatFrame1EditBox:GetText()==' '..QAEnchantChatExpected",
+      "timeout": 5
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not IsShiftKeyDown() and ChatEdit_GetActiveWindow()==ChatFrame1EditBox and ChatFrame1EditBox:IsVisible() and ChatFrame1EditBox:HasFocus() and ChatFrame1EditBox:GetText()==' '..QAEnchantChatExpected and TradeSkillFrame.selectedSkill==QAEnchantRow(7418) and TradeSkillSkillIcon:IsVisible() and not SpellIsTargeting() and QAEnchantState(false, 3, 0)",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "00-enchant-icon-link"
+    },
+    {
+      "op": "lua",
+      "code": "ChatEdit_DeactivateChat(ChatFrame1EditBox); assert(not ChatEdit_GetActiveWindow()); print('QA_MOVE enchant-norod')"
     },
     {
       "op": "lua",
@@ -420,6 +529,55 @@
       "op": "lua_wait",
       "condition": "not SpellIsTargeting() and GetItemCount(6218)==2 and GetItemCount(6217)==0 and GetItemCount(10938)==0 and GetItemCount(10940)==2",
       "timeout": 22
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() local _, link=GetItemInfo(6218); return link and link:find('|Hitem:6218:',1,true) end)()",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(TradeSkillFrame.selectedSkill==QAEnchantRow(7421) and TradeSkillSkillIcon:IsVisible() and not SpellIsTargeting() and GetItemCount(6218)==2 and GetItemCount(10940)==2)\nQAEnchantChatExpected=assert(select(2, GetItemInfo(6218)))\nassert(QAEnchantChatExpected:find('|Hitem:6218:',1,true))\nChatEdit_ActivateChat(ChatFrame1EditBox)\nChatFrame1EditBox:SetText('')\nassert(GetModifiedClick('CHATLINK')=='SHIFT-BUTTON1')\nprint('QA_MOVE enchant-icon-rod')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not IsModifierKeyDown() and ChatEdit_GetActiveWindow()==ChatFrame1EditBox and ChatFrame1EditBox:IsVisible() and ChatFrame1EditBox:HasFocus()",
+      "timeout": 5
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsShiftKeyDown() and ChatEdit_GetActiveWindow()==ChatFrame1EditBox and ChatFrame1EditBox:IsVisible() and ChatFrame1EditBox:HasFocus()",
+      "timeout": 5
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillSkillIcon",
+      "nativeMouse": true,
+      "label": "enchant-icon-rod",
+      "timeout": 8
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not IsShiftKeyDown() and ChatEdit_GetActiveWindow()==ChatFrame1EditBox and ChatFrame1EditBox:IsVisible() and ChatFrame1EditBox:HasFocus() and ChatFrame1EditBox:GetText()==' '..QAEnchantChatExpected and TradeSkillFrame.selectedSkill==QAEnchantRow(7421) and TradeSkillSkillIcon:IsVisible() and not SpellIsTargeting() and GetItemCount(6218)==2 and GetItemCount(10940)==2 and GetTradeSkillItemLink(QAEnchantRow(7421))==QAEnchantChatExpected",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "02a-rod-icon-link"
+    },
+    {
+      "op": "lua",
+      "code": "ChatEdit_DeactivateChat(ChatFrame1EditBox); assert(not ChatEdit_GetActiveWindow()); print('QA_MOVE enchant-rod')"
     },
     {
       "op": "lua",
