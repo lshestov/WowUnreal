@@ -83,6 +83,11 @@ bool IsSoundOutputOption(const FString& Name)
     return Name == SoundOutputDriverIndex || Name == SoundOutputDriverName;
 }
 
+bool IsCharacterMinimapZoom(const FString& Name)
+{
+    return Name == TEXT("minimapzoom") || Name == TEXT("minimapinsidezoom");
+}
+
 bool Preference(lua_State* L,const FString& Name,FString& Value);
 struct FNumericOption { const TCHAR* Name; const TCHAR* Default; float Minimum,Maximum; };
 constexpr FNumericOption UiScale{TEXT("uiscale"), TEXT("1"), .64f, 1.f};
@@ -650,6 +655,12 @@ int GetCvar(lua_State* L)
         return 1;
     }
     if(NativeValue(L,Name,Value) || Preference(L,Name,Value)) { Value=SettingValue(Name,Value); if(Name==TEXT("lasttalkedtogm") && Value==TEXT("0")) Value.Reset(); lua_pushstring(L,TCHAR_TO_UTF8(*Value)); return 1; }
+    // A character without a saved zoom starts at the default even when the process has played another character.
+    if (IsCharacterMinimapZoom(Name))
+    {
+        lua_pushfstring(L, "%d", FWowFrameManager::DefaultMinimapZoom);
+        return 1;
+    }
     if(Name==TEXT("showtutorials")) { lua_pushstring(L,"1"); return 1; }
     if(Name==DesktopGamma) { lua_pushstring(L,"0"); return 1; }
     if (IsPresentationOption(Name)) { lua_pushstring(L, TCHAR_TO_UTF8(DisplayDefault(Name))); return 1; }
@@ -692,7 +703,10 @@ int SetCvar(lua_State* L)
         lua_setfield(L, -2, GammaFormatKey);
     }
     lua_pop(L,1);
-    lua_pushvalue(L,lua_upvalueindex(1)); lua_pushvalue(L,1); lua_pushvalue(L,2); lua_call(L,2,0);
+    if (!IsCharacterMinimapZoom(Name))
+    {
+        lua_pushvalue(L,lua_upvalueindex(1)); lua_pushvalue(L,1); lua_pushvalue(L,2); lua_call(L,2,0);
+    }
     const bool bInterfaceScale = IsInterfaceScaleOption(Name);
     if (bInterfaceScale) ApplyInterfaceScaleSettings(L);
     else if (Changed || IsDisplayModeOption(Name) || IsPresentationOption(Name) || Name == TEXT("windowresizelock"))

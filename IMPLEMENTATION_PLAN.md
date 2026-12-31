@@ -165,7 +165,7 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 - [x] [Hover variations](Docs/WorldAndControlChecks.md#prop-distance-and-mount-animation) — apply M2 weights and replay both Golden Gryphon clips on the same actor.
 - [x] [Outland minimap](Docs/WorldAndControlChecks.md#minimap-coverage-above-the-void) — check the void, border and road against tile coverage and keep sampling inside the tile.
 - [x] [Outdoor minimap tile names](Docs/WorldAndControlChecks.md#outdoor-minimap-tile-names). Check three zoom levels on Quel’Danas and the crossing from row 09 to 10.
-- [ ] Compare the default minimap zoom on fresh profiles and retain a player's saved zoom.
+- [x] [Minimap zoom on a fresh character](Docs/WorldAndControlChecks.md#minimap-zoom-on-a-fresh-character). Match the default, redraw immediately and keep separate indoor and outdoor values through ReloadUI and relog.
 - [x] [Gryphon wing contours](Docs/WorldAndControlChecks.md#gryphon-wing-contours) — compare both hover variations with the 12340 model at the observed clip times.
 - [x] [Outland sky models](Docs/WorldAndControlChecks.md#outland-sky-models) — isolate the two selected models and compare stationary views with the rapid turn in the Development probe.
 - [x] [Base sky at mixed weights](Docs/WorldAndControlChecks.md#first-capture-of-the-base-sky) — compare the stationary and continuous overlap, then recheck the gameplay camera on both sides of a map transfer.
@@ -173,7 +173,8 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 - [x] [Check the TSR guard and streaming transition](Docs/WorldAndControlChecks.md#streaming-between-the-overlap-and-hellfire) on a moving Outland camera. Compare the ordinary sky during streaming and the restored Hellfire layer, and record a first paired timing.
 - [x] [Keep supported skies visible during distant loading](Docs/WorldAndControlChecks.md#local-geometry-during-flight). Compare the same crossing with and without continuous sky capture. Test late collision under a stationary eye and a failed building load ahead of a valid one.
 - [x] [Forest sky during flight](Docs/WorldAndControlChecks.md#forest-sky-in-the-hellfire-crossing). Check the blend and the full layer on samples 10–13 independently of the rock on 14.
-- [ ] Resolve the wait for nearby models after leaving the rock on samples 15–16. Keep conservative checks for unknown collisions.
+- [x] [Collision bounds during the sky transition](Docs/WorldAndControlChecks.md#collision-bounds-during-the-sky-transition). Ignore known off-axis props and preserve the conservative result for unknown collision.
+- [ ] Identify the remaining prop and the wait after leaving the rock on samples 15–16. Measure the cost of repeated component scans as the pending list shrinks.
 - [ ] Verify actual M2 rendering at other resolutions and with temporal sampling, and repeat frame time measurements before enabling M2 skies by default.
 - [x] [World emitter variations](Docs/WorldGlowAndEmitters.md#steam) — follow weighted Idle links on placed WMO props, verify the timing of tram pipes 03 and 04, and preserve the active clip on game objects.
 - [x] [Font resources and inheritance](Docs/ShutdownAndMaterialsVerification.md#font-resources-and-inheritance) — reject non-font resources, propagate inherited changes, preserve local XML and Lua overrides, and load distinct addon faces sharing a filename.
@@ -380,7 +381,8 @@ Use the smallest check that distinguishes the fix from the known failure. Reuse 
 - [x] [Targeted enchantments](Docs/InterfaceStatus.md#profession-windows-tools-and-enchanting). Check missing rod, cancellation, wrong slot, making a rod with a pending cursor, successful permanent enchant and cancelled replacement.
 - [x] [Profession links in chat](Docs/InterfaceStatus.md#profession-links-in-chat). Send a list, inspect a second player's recipes, block crafting during inspection and craft again after returning to the local list.
 - [x] [Empty recipe searches and profession links](Docs/InterfaceStatus.md#empty-recipe-searches-and-profession-links). Compare required level and reagent filters on personal and linked lists, including zero matches, recovery and links for recipes with no fixed product.
-- [ ] Compare uncommon area requirements, research without a fixed product and enchanting vellum. Check the original rejection wording for enchantments that require a specific slot and invalidation of an active targeting cursor on forgetting an enchantment.
+- [x] [Forgetting an enchantment](Docs/InterfaceStatus.md#forgetting-an-enchantment). Create a scroll on vellum, remove the armed formula and use the scroll after the spellbook change. Check the service slot in trade.
+- [ ] Compare uncommon area requirements, research without a fixed product and the original rejection wording for enchantments that require a specific slot.
 - [x] [Self-target resources](Docs/InterfaceStatus.md#self-target-resources-and-mounted-poses). Verify the player and target bars at release and resurrection and compare the low health warning with build 12340.
 - [x] [Mounted poses](Docs/InterfaceStatus.md#self-target-resources-and-mounted-poses). Check both drivers on a Chopper during and after the summon gesture, including the occupied sidecar.
 - [x] [Chat language selection and comprehension](Docs/InterfaceStatus.md#chat-language-selection-and-comprehension). Verify both faction menus, named and numeric sends, translated speech, item links and a change of character.
@@ -388,6 +390,9 @@ Use the smallest check that distinguishes the fix from the known failure. Reuse 
 - [x] [Compare suggested party sizes](Docs/InterfaceStatus.md#quest-offers-and-changing-requirements) on Wanted Poster 181147 and a solo offer. Check both stock journal pages after accepting.
 - [x] [Check the initial item query, level cap and turn-in](Docs/InterfaceStatus.md#quest-offers-and-changing-requirements). Verify uncached and resolved fixed rewards, the actual coin increase at the cap and the same Continue button as an item leaves and returns.
 - [x] [Quest menus and paid options](Docs/InterfaceStatus.md#quest-menus-and-paid-options). Check low-level and daily markers, progress, selections from Lua, duplicate input, insufficient funds, cancellation and a confirmed charge.
+- [x] [Quest pages and trainer portraits](Docs/InterfaceStatus.md#quest-pages-and-trainer-portraits). Check offer, progress and reward text, Bronze and parchment pages and the trainer portrait after gossip closes.
+- [ ] Resolve the quest giver's name on object and item pages, including the stock questnpc token. Check both the list and the detail page on a poster.
+- [ ] Check the first-login cinematic with an unplayed character. The regular QA character skips this path. Verify camera start, skip, completion and return to player control.
 - [ ] Continue the [classified inventory](Docs/InterfaceStatus.md#classifying-the-remaining-framexml-calls) and compare stock Lua helpers, item links and chat formatting with build 12340.
 - [x] [Ground spell indicators](Docs/InterfaceStatus.md#ground-spell-indicators) show the radius and range on terrain and inn floors. Compare the pet spell on open ground with a cast by the rock and record the actual server response. Keep vehicle range and liquid surfaces for a separate check.
 - [x] [Main menu performance tooltip](Docs/InterfaceStatus.md#main-menu-performance-tooltip) updates while open and reports sampled Lua usage including a newly loaded addon.

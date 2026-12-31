@@ -4481,7 +4481,7 @@ static const luaL_Reg FrameMethods[] =
 
 	// Minimap methods
 	{"SetZoom", [](lua_State* L) -> int { auto* C=WowLuaApi::GetContext(L); if(C && C->FrameManager) C->FrameManager->MinimapZoom=FMath::Clamp(int32(luaL_checkinteger(L,2)),0,5); return 0; }},
-	{"GetZoom", [](lua_State* L) -> int { auto* C=WowLuaApi::GetContext(L); lua_pushinteger(L,C && C->FrameManager?C->FrameManager->MinimapZoom:0); return 1; }},
+	{"GetZoom", [](lua_State* L) -> int { auto* C=WowLuaApi::GetContext(L); lua_pushinteger(L,C && C->FrameManager?C->FrameManager->MinimapZoom:FWowFrameManager::DefaultMinimapZoom); return 1; }},
 	{"SetPlayerTextureWidth", [](lua_State* L) -> int { return 0; }},
 	{"SetPlayerTextureHeight", [](lua_State* L) -> int { return 0; }},
 	{"GetZoomLevels", [](lua_State* L) -> int { lua_pushnumber(L, 6); return 1; }},

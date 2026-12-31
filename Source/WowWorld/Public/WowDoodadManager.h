@@ -13,6 +13,7 @@ class USkeletalMeshComponent;
 class UInstancedStaticMeshComponent;
 struct FAdtDoodadPlacement;
 struct FM2Data;
+namespace WowSkyGeometry { struct FSample; }
 
 /**
  * Manages M2 doodad placement.
@@ -57,6 +58,11 @@ public:
     static USkeletalMesh* GetOrCreateSkeletalMesh(const FString& M2Path, FMpqManager* Mpq, FWowAssetCache* Cache);
 
 private:
+#if !UE_BUILD_SHIPPING
+    friend struct WowSkyGeometry::FSample;
+    static TSharedPtr<const FM2Data> FindParsedM2ForSky(const FString& M2Path);
+#endif
+
     /** Cache of parsed M2 data (not UObjects, just geometry) */
     static FWowM2Cache ParsedM2Cache;
     static FCriticalSection CacheLock;

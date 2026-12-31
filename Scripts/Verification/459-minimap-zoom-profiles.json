@@ -1,0 +1,490 @@
+{
+  "description": "Check 12340 minimap zoom on a disposable character at the Lion's Pride Inn. Exercise both stock zoom buttons, indoor/outdoor transitions, ReloadUI, and a fresh client login.",
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": false,
+  "qaLogoutOnFailure": true,
+  "qaPosition": {
+    "map": 0,
+    "x": -9459.05176,
+    "y": 45.22037,
+    "z": 56.66362,
+    "facing": 4.59022
+  },
+  "width": 1280,
+  "height": 900,
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 120
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 20
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9459.05176,
+        45.22037,
+        56.66362
+      ],
+      "tolerance": 0.55,
+      "timeout": 6
+    },
+    {
+      "op": "move_pointer",
+      "x": 0.04,
+      "y": 0.55
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq') and Minimap and Minimap:IsVisible()); print('QA_MINIMAP_ZOOM first outdoor', Minimap:GetZoom(), GetCVar('minimapZoom'), GetCVar('minimapInsideZoom')); assert(GetCVarDefault('minimapZoom')=='3' and GetCVarDefault('minimapInsideZoom')=='3')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "Minimap and Minimap:IsVisible() and IsIndoors()==false and IsOutdoors()==true and Minimap:GetZoom()==3 and GetCVar('minimapZoom')=='3' and GetCVar('minimapInsideZoom')=='3'",
+      "timeout": 10
+    },
+    {
+      "op": "wait",
+      "seconds": 1.2
+    },
+    {
+      "op": "capture",
+      "name": "01-fresh-outdoor-3"
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9459.33206,
+        42.93752,
+        56.94957
+      ],
+      "range": 0.25,
+      "direct": true,
+      "timeout": 6
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9460.17296,
+        36.08895,
+        56.94958
+      ],
+      "range": 0.25,
+      "direct": true,
+      "timeout": 6
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9468.11333,
+        37.0639,
+        56.96606
+      ],
+      "range": 0.25,
+      "direct": true,
+      "timeout": 6
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9468.11333,
+        37.0639,
+        56.96606
+      ],
+      "tolerance": 0.55,
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "Minimap and Minimap:IsVisible() and IsIndoors()==true and IsOutdoors()==false and Minimap:GetZoom()==3 and GetCVar('minimapZoom')=='3' and GetCVar('minimapInsideZoom')=='3'",
+      "timeout": 10
+    },
+    {
+      "op": "wait",
+      "seconds": 1.2
+    },
+    {
+      "op": "capture",
+      "name": "02-fresh-indoor-3"
+    },
+    {
+      "op": "click_frame",
+      "name": "MinimapZoomIn",
+      "nativeMouse": true,
+      "label": "minimap-login-16"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "Minimap and Minimap:IsVisible() and IsIndoors()==true and IsOutdoors()==false and Minimap:GetZoom()==4 and GetCVar('minimapZoom')=='3' and GetCVar('minimapInsideZoom')=='4'",
+      "timeout": 10
+    },
+    {
+      "op": "click_frame",
+      "name": "MinimapZoomIn",
+      "nativeMouse": true,
+      "label": "minimap-login-18"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "Minimap and Minimap:IsVisible() and IsIndoors()==true and IsOutdoors()==false and Minimap:GetZoom()==5 and GetCVar('minimapZoom')=='3' and GetCVar('minimapInsideZoom')=='5'",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(MinimapZoomIn:IsEnabled()==0 and MinimapZoomOut:IsEnabled()==1)"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.2
+    },
+    {
+      "op": "capture",
+      "name": "03-indoor-5"
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9460.17296,
+        36.08895,
+        56.94958
+      ],
+      "range": 0.25,
+      "direct": true,
+      "timeout": 6
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9459.33206,
+        42.93752,
+        56.94957
+      ],
+      "range": 0.25,
+      "direct": true,
+      "timeout": 6
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9459.05176,
+        45.22037,
+        56.66362
+      ],
+      "range": 0.25,
+      "direct": true,
+      "timeout": 6
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9459.05176,
+        45.22037,
+        56.66362
+      ],
+      "tolerance": 0.55,
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "Minimap and Minimap:IsVisible() and IsIndoors()==false and IsOutdoors()==true and Minimap:GetZoom()==3 and GetCVar('minimapZoom')=='3' and GetCVar('minimapInsideZoom')=='5'",
+      "timeout": 10
+    },
+    {
+      "op": "click_frame",
+      "name": "MinimapZoomOut",
+      "nativeMouse": true,
+      "label": "minimap-login-28"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "Minimap and Minimap:IsVisible() and IsIndoors()==false and IsOutdoors()==true and Minimap:GetZoom()==2 and GetCVar('minimapZoom')=='2' and GetCVar('minimapInsideZoom')=='5'",
+      "timeout": 10
+    },
+    {
+      "op": "click_frame",
+      "name": "MinimapZoomOut",
+      "nativeMouse": true,
+      "label": "minimap-login-30"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "Minimap and Minimap:IsVisible() and IsIndoors()==false and IsOutdoors()==true and Minimap:GetZoom()==1 and GetCVar('minimapZoom')=='1' and GetCVar('minimapInsideZoom')=='5'",
+      "timeout": 10
+    },
+    {
+      "op": "click_frame",
+      "name": "MinimapZoomOut",
+      "nativeMouse": true,
+      "label": "minimap-login-32"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "Minimap and Minimap:IsVisible() and IsIndoors()==false and IsOutdoors()==true and Minimap:GetZoom()==0 and GetCVar('minimapZoom')=='0' and GetCVar('minimapInsideZoom')=='5'",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(MinimapZoomIn:IsEnabled()==1 and MinimapZoomOut:IsEnabled()==0)"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.2
+    },
+    {
+      "op": "capture",
+      "name": "04-outdoor-0"
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9459.33206,
+        42.93752,
+        56.94957
+      ],
+      "range": 0.25,
+      "direct": true,
+      "timeout": 6
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9460.17296,
+        36.08895,
+        56.94958
+      ],
+      "range": 0.25,
+      "direct": true,
+      "timeout": 6
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9468.11333,
+        37.0639,
+        56.96606
+      ],
+      "range": 0.25,
+      "direct": true,
+      "timeout": 6
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9468.11333,
+        37.0639,
+        56.96606
+      ],
+      "tolerance": 0.55,
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "Minimap and Minimap:IsVisible() and IsIndoors()==true and IsOutdoors()==false and Minimap:GetZoom()==5 and GetCVar('minimapZoom')=='0' and GetCVar('minimapInsideZoom')=='5'",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "QAOldMinimapZoomVm=true; ReloadUI()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not QAOldMinimapZoomVm and Minimap and Minimap:IsVisible() and IsIndoors()==true and IsOutdoors()==false and Minimap:GetZoom()==5 and GetCVar('minimapZoom')=='0' and GetCVar('minimapInsideZoom')=='5'",
+      "timeout": 35
+    },
+    {
+      "op": "lua",
+      "code": "assert(MinimapZoomIn:IsEnabled()==0 and MinimapZoomOut:IsEnabled()==1); print('QA_MINIMAP_ZOOM reloaded indoors', Minimap:GetZoom(), GetCVar('minimapZoom'), GetCVar('minimapInsideZoom'))"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.2
+    },
+    {
+      "op": "capture",
+      "name": "05-reload-indoor-5"
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9460.17296,
+        36.08895,
+        56.94958
+      ],
+      "range": 0.25,
+      "direct": true,
+      "timeout": 6
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9459.33206,
+        42.93752,
+        56.94957
+      ],
+      "range": 0.25,
+      "direct": true,
+      "timeout": 6
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9459.05176,
+        45.22037,
+        56.66362
+      ],
+      "range": 0.25,
+      "direct": true,
+      "timeout": 6
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9459.05176,
+        45.22037,
+        56.66362
+      ],
+      "tolerance": 0.55,
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "Minimap and Minimap:IsVisible() and IsIndoors()==false and IsOutdoors()==true and Minimap:GetZoom()==0 and GetCVar('minimapZoom')=='0' and GetCVar('minimapInsideZoom')=='5'",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(MinimapZoomIn:IsEnabled()==1 and MinimapZoomOut:IsEnabled()==0)"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.2
+    },
+    {
+      "op": "capture",
+      "name": "06-reload-outdoor-0"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq'))"
+    }
+  ],
+  "qaRelogSteps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 120
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 20
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9459.05176,
+        45.22037,
+        56.66362
+      ],
+      "tolerance": 0.55,
+      "timeout": 6
+    },
+    {
+      "op": "move_pointer",
+      "x": 0.04,
+      "y": 0.55
+    },
+    {
+      "op": "lua_wait",
+      "condition": "Minimap and Minimap:IsVisible() and IsIndoors()==false and IsOutdoors()==true and Minimap:GetZoom()==0 and GetCVar('minimapZoom')=='0' and GetCVar('minimapInsideZoom')=='5'",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq')); print('QA_MINIMAP_ZOOM relaunched outdoors', Minimap:GetZoom(), GetCVar('minimapZoom'), GetCVar('minimapInsideZoom')); assert(MinimapZoomIn:IsEnabled()==1 and MinimapZoomOut:IsEnabled()==0)"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.2
+    },
+    {
+      "op": "capture",
+      "name": "07-relog-outdoor-0"
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9459.33206,
+        42.93752,
+        56.94957
+      ],
+      "range": 0.25,
+      "direct": true,
+      "timeout": 6
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9460.17296,
+        36.08895,
+        56.94958
+      ],
+      "range": 0.25,
+      "direct": true,
+      "timeout": 6
+    },
+    {
+      "op": "walk",
+      "position": [
+        -9468.11333,
+        37.0639,
+        56.96606
+      ],
+      "range": 0.25,
+      "direct": true,
+      "timeout": 6
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9468.11333,
+        37.0639,
+        56.96606
+      ],
+      "tolerance": 0.55,
+      "timeout": 6
+    },
+    {
+      "op": "lua_wait",
+      "condition": "Minimap and Minimap:IsVisible() and IsIndoors()==true and IsOutdoors()==false and Minimap:GetZoom()==5 and GetCVar('minimapZoom')=='0' and GetCVar('minimapInsideZoom')=='5'",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(MinimapZoomIn:IsEnabled()==0 and MinimapZoomOut:IsEnabled()==1)"
+    },
+    {
+      "op": "wait",
+      "seconds": 1.2
+    },
+    {
+      "op": "capture",
+      "name": "08-relog-indoor-5"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq'))"
+    }
+  ]
+}

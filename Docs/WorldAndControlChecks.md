@@ -299,6 +299,36 @@ geometry. A later wait for nearby models affected samples 15–16 in one run
 (0.655 and 0.000 seconds in these two runs). Layer 7 resumes on the
 other side. The ordinary client still uses its default sky.
 
+### Minimap zoom on a fresh character
+
+The outdoor and indoor defaults in build 12340 are both 3. Check 455
+now records the initial view at 3 and then explicitly selects 0 and 5.
+All 9,940 pixels in the sample remain above the brightness threshold
+at each of those levels and on both sides of the row boundary in 456.
+
+Check 459 walks into and out of the Lion's Pride Inn. Use the stock
+zoom buttons to set indoor zoom to 5 and outdoor zoom to 0. Both
+settings survive another crossing, ReloadUI and a separate client
+login with the same character. The editor checks a different character
+without saved values and switches zoom twice within the normal map
+refresh interval. A zoom change must redraw the map immediately.
+
+### Collision bounds during the sky transition
+
+In the optional sky probe, a pending outdoor prop with known collision
+bounds can only delay the sky when it can intersect the eye column.
+The editor tests cover off-axis and overhead placements, missing data
+and the arrival of real collision under a stationary camera. Unknown
+geometry still blocks the probe.
+
+In two replays of 445, samples 10–13 retained the forest blend and
+sample 14 remained inside the rock. The first replay waited for props
+on sample 15 and recovered on 16. The second waited through 16 before
+recovering. Total waits were 205 and 610 ms. These timings do not
+establish an improvement over the previous two runs. Identify the
+remaining model and measure the cost of scanning tile components
+before considering any change to the default sky.
+
 ## Live interface and movement checks
 
 Use disposable characters as described in [Interface verification](InterfaceVerification.md). On Windows Development A7A5EA3F8D1B, the following live checks used a separate realm with sound disabled.

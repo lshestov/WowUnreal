@@ -37,7 +37,7 @@ public:
 
     void Construct(const FArguments& InArgs);
     virtual void Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime) override;
-    void SetPresentation(class UWowUIManager& UI, const FString& Name, uint64 QuestUnitGuid);
+    void SetPresentation(class UWowUIManager& UI, const FString& Name, uint64 QuestUnitGuid, const FString* PageMaterial = nullptr);
     void PrepareItems(class UWowUIManager& UI, class UWowConnectionManager* Connection, const FWowQuestDetails& Quest);
 
     /** Show quest details dialog (for new quest) */
@@ -62,6 +62,10 @@ public:
 
 private:
     FSlateBrush Background[4];
+    FSlateBrush PageMaterialBrushes[4];
+    TStrongObjectPtr<UObject> PageMaterialTextures[4];
+    FString RenderedPageMaterial;
+    void ApplyPageMaterial(class FWowFrameManager& Frames, const FString* Material);
     FSlateBrush AutoAcceptBottomRight;
     FSlateBrush PanelHighlight, CloseHighlight, ActiveIcon, IncompleteIcon, GossipIcon, Book, GreetingFooter, SectionDivider;
     FSlateBrush AvailableQuestIcons[3];

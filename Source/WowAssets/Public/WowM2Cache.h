@@ -13,6 +13,11 @@ public:
     explicit FWowM2Cache(uint64 InBudget=128ull*1024*1024):Budget(InBudget){}
     TSharedPtr<FM2Data>* Find(const FString& Path)
     {auto* E=Entries.Find(Path); if(!E) return nullptr; E->Used=++Clock; return &E->Model;}
+    const TSharedPtr<FM2Data>* Peek(const FString& Path) const
+    {
+        const auto* Entry=Entries.Find(Path);
+        return Entry ? &Entry->Model : nullptr;
+    }
     void Add(const FString& Path,const TSharedPtr<FM2Data>& Model)
     {
         if(!Model) return;

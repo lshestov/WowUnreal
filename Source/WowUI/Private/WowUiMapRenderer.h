@@ -38,6 +38,7 @@ private:
     TWeakObjectPtr<UImage> MiniImage;
     double NextDraw=0;
     uint32 DrawnIndoorRoom=0;
+    int32 DrawnZoom=INDEX_NONE;
     TOptional<FIntPoint> DrawnOutdoorTile;
     TOptional<uint32> DrawnMap;
     uint64 DrawnPlayer=0;

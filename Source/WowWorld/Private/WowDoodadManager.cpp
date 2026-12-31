@@ -59,6 +59,17 @@ FString FWowDoodadManager::GetSkinPath(const FString& M2Path)
     return SkinPath;
 }
 
+#if !UE_BUILD_SHIPPING
+TSharedPtr<const FM2Data> FWowDoodadManager::FindParsedM2ForSky(const FString& M2Path)
+{
+    FString Key = M2Path.ToLower();
+    Key.ReplaceInline(TEXT("/"), TEXT("\\"));
+    FScopeLock Lock(&CacheLock);
+    const auto* Entry = ParsedM2Cache.Peek(Key);
+    return Entry ? *Entry : nullptr;
+}
+#endif
+
 TSharedPtr<FM2Data> FWowDoodadManager::GetOrParseM2(const FString& M2Path, FMpqManager* Mpq)
 {
     if (!Mpq) return nullptr;

@@ -122,7 +122,7 @@ void FWowUiMapRenderer::Tick(UWorld* World)
     const bool bWorldChanged=DrawnMap!=MapId || DrawnPlayer!=Player->Guid;
     if(!bMinimapVisible || !Map) bMinimapDrawn=false;
     const bool bPrimeCurrentView=bMinimapVisible && Map && (bWorldChanged || !bMinimapDrawn ||
-        DrawnIndoorRoom!=IndoorRoom || DrawnOutdoorTile!=OutdoorTile);
+        DrawnIndoorRoom!=IndoorRoom || DrawnOutdoorTile!=OutdoorTile || DrawnZoom!=Frames.MinimapZoom);
     if(bWorldChanged || bPrimeCurrentView)
     {
         Pending.Reset();
@@ -158,6 +158,7 @@ void FWowUiMapRenderer::Tick(UWorld* World)
             const float Radius=WowMinimapUi::Radius(&Context,bIndoor);
             const float Angle=Mini.Rotates?Facing:0;
             DrawnIndoorRoom=IndoorRoom;
+            DrawnZoom=Frames.MinimapZoom;
             DrawnOutdoorTile=OutdoorTile;
             if(bIndoor) DrawIndoor(Canvas,Pos,Radius,Facing,bPrimeCurrentView);
             else DrawOutdoor(Canvas,Map->InternalName,Center,Radius,Angle,bPrimeCurrentView);

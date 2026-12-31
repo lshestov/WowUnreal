@@ -176,7 +176,14 @@ static uint64 ResolveDirectUnitGuid(const FWowLuaContext* Ctx, const FString& Un
         if (Handler.Petition.Registrar.Guid) return Handler.Petition.Registrar.Guid;
         if (Handler.TaxiData.bTaxiWindowOpen) return Handler.TaxiData.NpcGuid;
         if (Handler.Auction.Guid) return Handler.Auction.Guid;
-        return Handler.Tabard.Open?Handler.Tabard.Vendor:Handler.CurrentTrade.bTradeOpen?Handler.CurrentTrade.TraderGuid:Handler.Merchant.Open?Handler.Merchant.Guid:Handler.CurrentBankerGuid?Handler.CurrentBankerGuid:Handler.GossipMenu.Guid;
+        if (Handler.Tabard.Open) return Handler.Tabard.Vendor;
+        if (Handler.CurrentTrade.bTradeOpen) return Handler.CurrentTrade.TraderGuid;
+        if (Handler.Merchant.Open) return Handler.Merchant.Guid;
+        if (Handler.CurrentBankerGuid) return Handler.CurrentBankerGuid;
+        // A trainer list replaces the NPC's gossip, or opens without gossip at all.
+        if (Handler.Trainer.Guid && Handler.Trainer.Guid != Ctx->EntityManager->LocalPlayerGuid)
+            return Handler.Trainer.Guid;
+        return Handler.GossipMenu.Guid;
     }
 
     if (UnitToken.Equals(TEXT("focus"), ESearchCase::IgnoreCase))
@@ -3966,8 +3973,8 @@ static FString GetDefaultCVarValue(const FString& Name)
         { TEXT("showarenaenemyframes"), TEXT("1") },
         { TEXT("showarenaenemycastbar"), TEXT("1") },
         { TEXT("minimaptrackedinfo"), TEXT("") },
-        { TEXT("minimapzoom"), TEXT("0") },
-        { TEXT("minimapinsidezoom"), TEXT("3") },
+        { TEXT("minimapzoom"), FString::FromInt(FWowFrameManager::DefaultMinimapZoom) },
+        { TEXT("minimapinsidezoom"), FString::FromInt(FWowFrameManager::DefaultMinimapZoom) },
         { TEXT("rotateminimap"), TEXT("0") },
         { TEXT("minimapportalmax"), TEXT("99") },
         { TEXT("miniworldmap"), TEXT("0") },

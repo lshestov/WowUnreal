@@ -1,4 +1,5 @@
 #include "Widgets/SWowQuestDialog.h"
+#include "WowQuestDialogText.h"
 #include "WowQuestItemTooltip.h"
 #include "WowQuestMenuUi.h"
 #include "WowQuestRewardUi.h"
@@ -112,6 +113,17 @@ void SWowQuestDialog::Construct(const FArguments& InArgs)
                 return I == 3 && CurrentQuest.bAutoAccepted && !bIsRewardDialog && AutoAcceptBottomRight.GetResourceObject() ? &AutoAcceptBottomRight : &Background[I];
             }).Visibility(EVisibility::HitTestInvisible)];
     }
+    for (int32 Index = 0; Index < 4; ++Index)
+    {
+        const bool bRight = (Index & 1) != 0;
+        const bool bBottom = Index >= 2;
+        Canvas->AddSlot().Alignment(FVector2D::ZeroVector).Offset(FMargin(bRight ? 260 : 21,
+            bBottom ? 316 : 75, bRight ? 64 : 239, bBottom ? 128 : 241))
+            [SNew(SImage).Image(&PageMaterialBrushes[Index]).Visibility_Lambda([this]
+            {
+                return RenderedPageMaterial.IsEmpty() ? EVisibility::Collapsed : EVisibility::HitTestInvisible;
+            })];
+    }
     Canvas->AddSlot().Alignment(FVector2D::ZeroVector).Offset_Lambda([this]() {
         return bUsesGossipFrame ? FMargin(77,20,249,20) : FMargin(74.5f,20,235,20);
     })
@@ -122,7 +134,10 @@ void SWowQuestDialog::Construct(const FArguments& InArgs)
     Canvas->AddSlot().Alignment(FVector2D::ZeroVector).Offset(FMargin(326,15,32,32))
         [PanelButton(FString(),FOnClicked::CreateSP(this,&SWowQuestDialog::OnDeclineClicked),32,true)];
     Canvas->AddSlot().Alignment(FVector2D::ZeroVector).Offset(FMargin(22,380,128,64))
-        [SNew(SImage).Image(&GreetingFooter).Visibility_Lambda([this](){return CurrentQuest.QuestId?EVisibility::Hidden:EVisibility::HitTestInvisible;})];
+        [SNew(SImage).Image(&GreetingFooter).Visibility_Lambda([this]()
+        {
+            return CurrentQuest.QuestId || !RenderedPageMaterial.IsEmpty() ? EVisibility::Hidden : EVisibility::HitTestInvisible;
+        })];
     // Slate tracks the scroll range while the stock controls draw outside the parchment.
     const auto ScrollBar = SNew(SScrollBar).Orientation(Orient_Vertical);
     Canvas->AddSlot().Alignment(FVector2D::ZeroVector).Offset(FMargin(23,81,300,334))
@@ -176,10 +191,11 @@ void SWowQuestDialog::Construct(const FArguments& InArgs)
     SetVisibility(EVisibility::Collapsed);
 }
 
-void SWowQuestDialog::SetPresentation(UWowUIManager& UI, const FString& Name, uint64 QuestUnitGuid)
+void SWowQuestDialog::SetPresentation(UWowUIManager& UI, const FString& Name, uint64 QuestUnitGuid, const FString* PageMaterial)
 {
     ItemUI = &UI;
     auto& Frames = *UI.GetFrameManager();
+    ApplyPageMaterial(Frames, PageMaterial);
     static const TCHAR* Tiles[]={TEXT("TopLeft"),TEXT("TopRight"),TEXT("BotLeft"),TEXT("BotRight")};
     for (int32 I=0;I<4;++I)
     {
@@ -313,12 +329,53 @@ void SWowQuestDialog::PrepareItems(UWowUIManager& UI, UWowConnectionManager* Con
     Prepare(Quest.ChoiceRewards);
 }
 
+void SWowQuestDialog::ApplyPageMaterial(FWowFrameManager& Frames, const FString* Material)
+{
+    const FString Requested = Material && *Material != TEXT("Parchment") ? *Material : FString();
+    if (Requested == RenderedPageMaterial) return;
+
+    RenderedPageMaterial.Reset();
+    for (int32 Index = 0; Index < 4; ++Index)
+    {
+        PageMaterialBrushes[Index].SetResourceObject(nullptr);
+        PageMaterialTextures[Index].Reset();
+    }
+
+    if (!Requested.IsEmpty())
+    {
+        static const TCHAR* Tiles[] = { TEXT("TopLeft"), TEXT("TopRight"), TEXT("BotLeft"), TEXT("BotRight") };
+        UTexture2D* Textures[4] = {};
+        bool bAllLoaded = true;
+        for (int32 Index = 0; Index < 4; ++Index)
+        {
+            Textures[Index] = Frames.LoadUITexture(FString::Printf(TEXT("Interface\\ItemTextFrame\\ItemText-%s-%s"),
+                *Requested, Tiles[Index]));
+            bAllLoaded &= Textures[Index] != nullptr;
+        }
+        if (bAllLoaded)
+        {
+            RenderedPageMaterial = Requested;
+            for (int32 Index = 0; Index < 4; ++Index)
+            {
+                PageMaterialTextures[Index].Reset(Textures[Index]);
+                PageMaterialBrushes[Index].DrawAs = ESlateBrushDrawType::Image;
+                PageMaterialBrushes[Index].SetResourceObject(Textures[Index]);
+            }
+        }
+    }
+
+    TitleText.SetColorAndOpacity(WowQuestDialogText::InkColor(RenderedPageMaterial, true));
+    BodyText.SetColorAndOpacity(WowQuestDialogText::InkColor(RenderedPageMaterial, false));
+    SmallQuestText.SetColorAndOpacity(BodyText.ColorAndOpacity);
+}
+
 void SWowQuestDialog::SetQuestApiActive(bool bActive, uint64 MenuRevision)
 {
     if (auto* VM = ItemUI.IsValid() ? ItemUI->GetLuaVM() : nullptr)
         if (auto* Context = VM->GetState() ? WowLuaApi::GetContext(VM->GetState()) : nullptr)
         {
             Context->bQuestDialogActive = bActive;
+            Context->bQuestRewardPage = bActive && bIsRewardDialog;
             Context->ShownQuestMenuRevision = MenuRevision;
             if (MenuRevision) Context->ShownQuestMenuWidget = SharedThis(this);
             else Context->ShownQuestMenuWidget.Reset();

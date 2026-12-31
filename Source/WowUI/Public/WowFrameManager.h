@@ -153,7 +153,8 @@ public:
 	void SetMpqManager(FMpqManager* InMpqManager) { MpqManager = InMpqManager; }
 	FMpqManager* GetMpqManager() const { return MpqManager; }
 	TFunction<void(int32)> OnMapCommand;
-	int32 MinimapZoom=2;
+	static constexpr int32 DefaultMinimapZoom = 3;
+	int32 MinimapZoom = DefaultMinimapZoom;
 
 	/** Set asset cache for texture caching */
 	void SetAssetCache(FWowAssetCache* InAssetCache) { AssetCache = InAssetCache; }

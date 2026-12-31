@@ -40,6 +40,7 @@
 #include "Misc/Parse.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformTime.h"
+#include "Components/BoxComponent.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/Image.h"
@@ -2733,6 +2734,122 @@ bool FHudMinimapTracking::RunTest(const FString&)
     V.Rotates=false; F.Frames.MinimapZoom=0; TestTrue(TEXT("Stock outdoor and indoor radii differ"),FMath::IsNearlyEqual(WowMinimapUi::Radius(&F.Context),233.33333f,.001f) && WowMinimapUi::Radius(&F.Context,true)==150);
     TestTrue(TEXT("Local ping delivers numeric normalized coordinates through the original event"),F.Lua.ExecuteString(TEXT("Mini:RegisterEvent('MINIMAP_PING'); Mini:SetScript('OnEvent',function(self,event,unit,x,y) if event=='MINIMAP_PING' then assert(unit=='player' and type(x)=='number' and type(y)=='number'); PingSeen=true end end); Mini:PingLocation(14,7)"))); WowLuaApi::UpdateMinimapState(F.Lua.GetState());
     TestTrue(TEXT("Local ping is immediate without a group packet and responds to zoom"),F.Lua.ExecuteString(TEXT("assert(PingSeen); local x,y=Mini:GetPingPosition(); assert(math.abs(x-.1)<.001 and math.abs(y-.05)<.001); Mini:SetZoom(5); local xx,yy=Mini:GetPingPosition(); assert(xx>x and yy>y)")));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudMinimapZoomProfiles, "WowUnreal.Hud.MinimapZoomProfiles",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FHudMinimapZoomProfiles::RunTest(const FString&)
+{
+    auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+    ON_SCOPE_EXIT { World->DestroyWorld(false); };
+    auto* Player = World->SpawnActor<AActor>();
+    auto* Room = World->SpawnActor<AActor>();
+    if (!TestNotNull(TEXT("Local player actor"), Player) || !TestNotNull(TEXT("Room actor"), Room))
+        return false;
+    auto* PlayerRoot = NewObject<USceneComponent>(Player);
+    Player->SetRootComponent(PlayerRoot);
+    Player->AddInstanceComponent(PlayerRoot);
+    PlayerRoot->RegisterComponent();
+
+    // A solid floor inside a WMO group exercises the game's indoor atlas selection.
+    auto* Floor = NewObject<UBoxComponent>(Room);
+    Room->SetRootComponent(Floor);
+    Room->AddInstanceComponent(Floor);
+    Floor->SetBoxExtent(FVector(300, 300, 10));
+    Floor->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+    Floor->SetCollisionObjectType(ECC_WorldStatic);
+    Floor->SetCollisionResponseToAllChannels(ECR_Block);
+    Floor->RegisterComponent();
+    auto* Area = NewObject<UWowWmoAreaComponent>(Room);
+    Room->AddInstanceComponent(Area);
+    Area->RegisterComponent();
+    auto& Group = Area->Groups.AddDefaulted_GetRef();
+    Group.Collision = Floor;
+    Group.Bounds = FBox(FVector(-8, -8, -2), FVector(8, 8, 8));
+
+    TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    auto& Entities = Connection->PacketHandler.EntityManager;
+    constexpr uint64 First = 1, Second = 2;
+    Entities.PromoteToTyped(First, WowTypeMask::PLAYER | WowTypeMask::UNIT);
+    Entities.PromoteToTyped(Second, WowTypeMask::PLAYER | WowTypeMask::UNIT);
+
+    const FString Account = TEXT("MinimapZoomProfiles-") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+    const FString OriginalCharacter = FWowSavedVariables::GetCharacterDirectory();
+    const FString OriginalRealm = FPaths::GetPath(OriginalCharacter);
+    const FString Sandbox = FPaths::Combine(FPaths::GetPath(FPaths::GetPath(OriginalRealm)), Account);
+    ON_SCOPE_EXIT
+    {
+        FWowSavedVariables::SetIdentity(FPaths::GetCleanFilename(FPaths::GetPath(OriginalRealm)),
+            FPaths::GetCleanFilename(OriginalRealm), FPaths::GetCleanFilename(OriginalCharacter));
+        IFileManager::Get().DeleteDirectory(*Sandbox, false, true);
+    };
+
+    const FString AddonName = TEXT("IdleWowUI");
+    FWowTocData Preferences;
+    Preferences.SavedVariablesPerCharacter.Add(TEXT("IdleWowUIState"));
+    const auto Load = [&](FHudFixture& Fixture, uint64 Guid, const TCHAR* Character)
+    {
+        Entities.LocalPlayerGuid = Guid;
+        Fixture.Context.ConnectionManager = Connection.Get();
+        Fixture.Context.EntityManager = &Entities;
+        Fixture.Context.ResolveActor = [Player, Guid](uint64 Unit) -> AActor* { return Unit == Guid ? Player : nullptr; };
+        FWowSavedVariables::SetIdentity(Account, TEXT("Offline"), Character);
+        auto* Lua = Fixture.Lua.GetState();
+        FWowSavedVariables::RegisterAddon(Lua, AddonName, Preferences);
+        FWowSavedVariables::LoadForAddon(Lua, AddonName, Preferences);
+        return Fixture.Lua.ExecuteString(TEXT("Mini=CreateFrame('Minimap','Minimap',UIParent)"));
+    };
+    const auto Update = [&](FHudFixture& Fixture, bool bIndoor)
+    {
+        Player->SetActorLocation(FVector(bIndoor ? 0 : 2000, 0, 120));
+        WowLuaApi::UpdateMinimapState(Fixture.Lua.GetState());
+        TestEqual(TEXT("Resolved atlas at the player's position"),
+            WowMinimapUi::View(&Fixture.Context).Location.Minimap, bIndoor);
+    };
+    {
+        FHudFixture Active;
+        if (!Load(Active, First, TEXT("First"))) return false;
+        TestTrue(TEXT("Fresh UI and both CVar defaults start at 3"), Active.Lua.ExecuteString(TEXT(
+            "assert(Mini:GetZoom()==3 and GetCVarDefault('minimapZoom')=='3' and GetCVarDefault('MiniMapInsideZoom')=='3')")));
+        Update(Active, false);
+        TestTrue(TEXT("Fresh outdoor zoom and preferences"), Active.Lua.ExecuteString(TEXT(
+            "assert(Mini:GetZoom()==3 and GetCVar('minimapZoom')=='3' and GetCVar('minimapInsideZoom')=='3')")));
+        Update(Active, true);
+        TestTrue(TEXT("Fresh indoor zoom"), Active.Lua.ExecuteString(TEXT("assert(Mini:GetZoom()==3); Mini:SetZoom(5)")));
+        Update(Active, false);
+        TestEqual(TEXT("Changing the room zoom keeps outdoor zoom 3"), Active.Frames.MinimapZoom, 3);
+        if (!Active.Lua.ExecuteString(TEXT("Mini:SetZoom(1); Mini:SetZoom(0)"))) return false;
+        Update(Active, true);
+        TestTrue(TEXT("Room zoom returns to 5 and outdoor 0 stays saved separately"), Active.Lua.ExecuteString(TEXT(
+            "assert(Mini:GetZoom()==5 and GetCVar('minimapZoom')=='0' and GetCVar('minimapInsideZoom')=='5')")));
+        FWowSavedVariables::SaveAll(Active.Lua.GetState());
+    }
+    {
+        FHudFixture Reloaded;
+        if (!Load(Reloaded, First, TEXT("First"))) return false;
+        Update(Reloaded, true);
+        TestEqual(TEXT("Reloading the same character inside restores 5"), Reloaded.Frames.MinimapZoom, 5);
+        Update(Reloaded, false);
+        TestEqual(TEXT("The previously saved outdoor zoom 0 also survives"), Reloaded.Frames.MinimapZoom, 0);
+    }
+    {
+        FHudFixture Other;
+        if (!Load(Other, Second, TEXT("Second"))) return false;
+        Update(Other, false);
+        TestTrue(TEXT("A second character in the same process does not inherit the first profile"),
+            Other.Lua.ExecuteString(TEXT("assert(Mini:GetZoom()==3 and GetCVar('minimaPZoom')=='3' and GetCVar('minimapInsideZoom')=='3')")));
+        Update(Other, true);
+        TestEqual(TEXT("The second character also starts at 3 indoors"), Other.Frames.MinimapZoom, 3);
+    }
+    {
+        FHudFixture Returned;
+        if (!Load(Returned, First, TEXT("First"))) return false;
+        Update(Returned, false);
+        TestTrue(TEXT("Returning to the first character restores its own two settings"),
+            Returned.Lua.ExecuteString(TEXT("assert(Mini:GetZoom()==0 and GetCVar('minimapInsideZoom')=='5')")));
+    }
     return true;
 }
 

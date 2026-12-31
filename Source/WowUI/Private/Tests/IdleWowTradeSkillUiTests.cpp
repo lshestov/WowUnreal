@@ -611,4 +611,107 @@ bool FIdleWowProfessionIconLinksTest::RunTest(const FString&)
     )LUA")));
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowEnchantTargetInvalidationTest, "WowUnreal.Hud.EnchantTargetInvalidation",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowEnchantTargetInvalidationTest::RunTest(const FString&)
+{
+    auto& Dbc = FDbcStore::Get();
+    if (!Dbc.IsLoaded() || !Dbc.IsDeferredLoaded())
+    {
+        FString Path;
+        FMpqManager Mpq;
+        if (!TestTrue(TEXT("Load the original enchanting records"),
+            FParse::Value(FCommandLine::Get(), TEXT("wowdata="), Path) && Mpq.Initialize(Path))) return false;
+        if (!Dbc.IsLoaded()) Dbc.LoadAll(Mpq);
+        if (!Dbc.IsDeferredLoaded()) Dbc.LoadDeferred(Mpq);
+    }
+
+    FWowLuaVM Lua;
+    if (!Lua.Initialize()) return false;
+    const TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    auto& Packets = Connection->PacketHandler;
+    auto& Entities = Packets.EntityManager;
+    FWowLuaContext Context;
+    Context.ConnectionManager = Connection.Get();
+    Context.EntityManager = &Entities;
+    WowLuaApi::SetContext(Lua.GetState(), &Context);
+    ON_SCOPE_EXIT { WowLuaApi::ClearContext(Lua.GetState()); Lua.Shutdown(); };
+
+    Entities.LocalPlayerGuid = 1;
+    auto& Player = Entities.PromoteToTyped(1, WowTypeMask::PLAYER);
+    Player.SetField(UnitField::BYTES_0, 1u | (8u << 8)); // Human mage
+    Player.SetField(PlayerField::SKILL_INFO, 333);
+    Player.SetField(PlayerField::SKILL_INFO + 1, 25u | (75u << 16));
+    const auto AddItem = [&](uint32 ItemId, uint32 Guid, uint8 Slot, uint32 TotemCategory, const TCHAR* Name)
+    {
+        auto& Item = Entities.PromoteToTyped(Guid, WowTypeMask::ITEM);
+        Item.Entry = ItemId;
+        Item.SetField(ItemField::OWNER, 1);
+        Item.SetField(ItemField::STACK_COUNT, 1);
+        Player.SetField(PlayerField::INV_SLOT_HEAD + Slot * 2, Guid);
+        auto& Template = Packets.ItemTemplates.Add(ItemId);
+        Template.Id = ItemId;
+        Template.Name = Name;
+        Template.TotemCategory = TotemCategory;
+    };
+    AddItem(6218, 2, 23, 6, TEXT("Runed Copper Rod"));
+    AddItem(10940, 3, 24, 0, TEXT("Strange Dust"));
+    AddItem(38679, 4, 25, 0, TEXT("Scroll of Enchant Bracer - Minor Health"));
+    AddItem(2853, 5, 26, 0, TEXT("Copper Bracers"));
+    Packets.KnownSpells.Append({7411, 7418, 7421});
+
+    int32 CursorChanges = 0;
+    const FDelegateHandle CursorListener = Connection->OnGlyphTargetingChanged.AddLambda([&] { ++CursorChanges; });
+    ON_SCOPE_EXIT { Connection->OnGlyphTargetingChanged.Remove(CursorListener); };
+    if (!TestTrue(TEXT("Start item targeting from the learned recipe"),
+        WowLuaApi::TryOpenTradeSkill(Lua.GetState(), 7411) && Lua.ExecuteString(TEXT(R"LUA(
+            function EnchantRow(id)
+                for i=1,GetNumTradeSkills() do
+                    if GetTradeSkillInfo(i)==GetSpellInfo(id) then return i end
+                end
+            end
+            DoTradeSkill(assert(EnchantRow(7418)))
+            assert(SpellIsTargeting() and SpellCanTargetItem()==1)
+        )LUA")))) return false;
+
+    using EConfirmation = UWowConnectionManager::EItemSpellConfirmation;
+    Connection->SetItemSpellConfirmation(5, EConfirmation::Replace);
+    const int32 ArmedChanges = CursorChanges;
+    Packets.HandlePacket(WowOpcode::SMSG_REMOVED_SPELL, {0xFA, 0x1C, 0, 0, 0});
+    Packets.HandlePacket(WowOpcode::SMSG_REMOVED_SPELL, {0xFD, 0x1C, 0, 0}); // Runed Copper Rod, 7421.
+    TestTrue(TEXT("A malformed packet and removal of another recipe leave the current enchant armed"),
+        Connection->GetPendingItemSpellId() == 7418 && CursorChanges == ArmedChanges);
+    Packets.HandlePacket(WowOpcode::SMSG_REMOVED_SPELL, {0xFA, 0x1C, 0, 0});
+    TestTrue(TEXT("Forgetting this spell clears the item target and broadcasts the change on packet dispatch"),
+        !Connection->GetPendingItemSpellId() && CursorChanges == ArmedChanges + 1 &&
+        Lua.ExecuteString(TEXT("assert(not SpellIsTargeting() and SpellCanTargetItem()==nil); SpellTargetItem(2853)")));
+    WowLuaApi::UpdateTradeSkill(Lua.GetState());
+    TestTrue(TEXT("The lost recipe disappears from the still-trained profession"), Lua.ExecuteString(TEXT(
+        "assert(GetTradeSkillLine()=='Enchanting' and not EnchantRow(7418))")));
+    Packets.HandlePacket(WowOpcode::SMSG_LEARNED_SPELL, {0xFA, 0x1C, 0, 0, 0, 0});
+    TestTrue(TEXT("Relearning the recipe does not rearm the stale target or accept its confirmation"),
+        !Connection->HasPendingItemSpell() && !Connection->ConfirmItemSpell(EConfirmation::Replace));
+
+    TestTrue(TEXT("Begin the genuine scroll, which supplies the same spell ID"), Connection->BeginItemSpell(7418, 4, 255, 25));
+    Packets.HandlePacket(WowOpcode::SMSG_REMOVED_SPELL, {0xFA, 0x1C, 0, 0});
+    TestTrue(TEXT("The same spell from an owned scroll does not depend on learning the recipe"),
+        !Packets.KnownSpells.Contains(7418) && Connection->GetPendingItemSpellId() == 7418);
+    Player.SetField(PlayerField::INV_SLOT_HEAD + 25 * 2, 0);
+    TestFalse(TEXT("Removing the scroll from the original slot invalidates its target"), Connection->HasPendingItemSpell());
+    Connection->CancelItemSpell();
+
+    Packets.HandlePacket(WowOpcode::SMSG_LEARNED_SPELL, {0xFA, 0x1C, 0, 0, 0, 0});
+    TestTrue(TEXT("Rearm from the spellbook before a rank replacement"), Connection->BeginItemSpell(7418));
+    Packets.HandlePacket(WowOpcode::SMSG_SUPERCEDED_SPELL, {0xFA, 0x1C, 0, 0, 0xFC, 0x1C, 0, 0});
+    TestTrue(TEXT("A superseding spell does not inherit the original target"),
+        !Connection->HasPendingItemSpell() && Packets.KnownSpells.Contains(7420));
+    TestTrue(TEXT("Arm an item target before a full spellbook replacement"), Connection->BeginItemSpell(7420));
+    const int32 BeforeSnapshot = CursorChanges;
+    Packets.HandlePacket(WowOpcode::SMSG_INITIAL_SPELLS, {0, 1, 0, 0xF3, 0x1C, 0, 0, 0, 0, 0, 0});
+    TestTrue(TEXT("A full spellbook replacement also clears the vanished target"),
+        !Connection->HasPendingItemSpell() && CursorChanges == BeforeSnapshot + 1);
+    return true;
+}
 #endif

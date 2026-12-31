@@ -62,6 +62,7 @@ class WOWWORLD_API AWowWorldManager : public AActor
 {
     friend class FIdleWowLargeWmo;
     friend class FIdleWowSkyLocalGeometry;
+    friend class FIdleWowSkyDoodadColumns;
     friend class FIdleWowSkyWmoFailedStartBudget;
     friend struct WowSkyGeometry::FSample;
     friend class FIdleWowWmoReadAhead;

@@ -1851,8 +1851,16 @@ bool FTradePackets::RunTest(const FString&)
     C->PickupBagItemCursor(255,23,2589); TestFalse(TEXT("Offered inventory cannot be picked for a second operation"),C->HasCursorItemPayload());
     TestTrue(TEXT("Removing an item sends only the trade slot"),C->ClickTradeItem(2,true) && WowTestUtils::DequeueClientPacket(*Socket,Op,Data) && Op==0x011E && Data==TArray<uint8>({2}));
     TestFalse(TEXT("The stock local offer releases its lock on removal"),C->IsItemInTrade(Guid)); Snapshot(false,0);
-    Snapshot(true,200,6); C->PendingItemSpell={3330,0,255,0};
+    Snapshot(true,200,6);
+    C->PendingItemSpell={3330,0,255,0};
+    H.KnownSpells.Remove(3330);
+    TestTrue(TEXT("A forgotten formula cannot enchant the partner's service slot"),
+        !C->TargetItemSpell(0,true) && !WowTestUtils::DequeueClientPacket(*Socket,Op,Data));
+    C->CancelItemSpell();
+    H.KnownSpells.Add(3330);
+    C->PendingItemSpell={3330,0,255,0};
     TestTrue(TEXT("A service enchant targets the nontraded slot, not the partner unit"),C->TargetItemSpell(0,true) && WowTestUtils::DequeueClientPacket(*Socket,Op,Data) && Op==WowOpcode::CMSG_CAST_SPELL && Data.Num()==12 && Data[6]==0 && Data[7]==0x10 && Data[10]==1 && Data[11]==6 && !C->HasPendingItemSpell() && H.CurrentTrade.PlayerSpell==0);
+    H.KnownSpells.Remove(3330);
     C->PendingItemSpell={3330,Guid,255,23};
     TestTrue(TEXT("Item-applied enchant retains the real use-item prefix"),C->TargetItemSpell(0,true) && WowTestUtils::DequeueClientPacket(*Socket,Op,Data) && Op==WowOpcode::CMSG_USE_ITEM && Data.Num()==26 && Data[0]==255 && Data[1]==23 && Data[20]==0 && Data[21]==0x10 && Data[24]==1 && Data[25]==6);
     for(int32 Amount:{1,10,100}) {C->SendSetTradeGold(Amount); TestTrue(TEXT("Rapid money edits queue their latest value"),WowTestUtils::DequeueClientPacket(*Socket,Op,Data) && Op==0x011F && Data.Num()==4 && Data[0]==Amount);}

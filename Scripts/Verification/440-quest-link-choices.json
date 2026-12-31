@@ -1,5 +1,5 @@
 {
-  "description": "Use the real Eagan questgiver progress and choice cards. Shift-click links the Pelt and Bracers while the ordinary choice of Shoes stays selected. Also verify the quest-dialog Lua read API before interaction, on each relevant panel, and after closing.",
+  "description": "Use the real Eagan questgiver progress and choice cards. Shift-click links the Pelt and Bracers while the ordinary choice of Shoes stays selected. Also verify the quest-dialog Lua read API before interaction, on each relevant panel, and after closing. Also check the stock-format Lua reads at the matching quest page and after close.",
   "qaRace": 1,
   "qaClass": 1,
   "qaLevel": 10,
@@ -65,6 +65,10 @@
     {
       "op": "wait_floor",
       "timeout": 80
+    },
+    {
+      "code": "assert(GetTitleText()=='' and GetQuestText()=='' and GetObjectiveText()=='' and GetProgressText()=='' and GetRewardText()=='' and GetQuestBackgroundMaterial()==nil)",
+      "op": "lua"
     },
     {
       "op": "lua",
@@ -164,6 +168,10 @@
       "timeout": 8
     },
     {
+      "code": "assert(GetTitleText()=='Wolves Across the Border' and GetProgressText():find('Hey '..UnitName('player')..'. How goes the hunt',1,true) and GetQuestText()=='' and GetObjectiveText()=='' and GetRewardText()=='' and GetQuestBackgroundMaterial()==nil)",
+      "op": "lua"
+    },
+    {
       "op": "capture",
       "name": "01-required-item-link"
     },
@@ -241,6 +249,10 @@
       "timeout": 8
     },
     {
+      "code": "assert(GetTitleText()=='Wolves Across the Border' and GetRewardText():find(\"'Twas a grim task\",1,true) and GetQuestText()=='' and GetObjectiveText()=='' and GetProgressText()=='' and GetQuestBackgroundMaterial()==nil)",
+      "op": "lua"
+    },
+    {
       "op": "capture",
       "name": "02-choice-link-with-shoes-selected"
     },
@@ -264,6 +276,10 @@
       "op": "wait_quest_removed",
       "id": 33,
       "timeout": 15
+    },
+    {
+      "code": "assert(GetTitleText()=='' and GetQuestText()=='' and GetObjectiveText()=='' and GetProgressText()=='' and GetRewardText()=='' and GetQuestBackgroundMaterial()==nil)",
+      "op": "lua"
     },
     {
       "op": "lua_wait",

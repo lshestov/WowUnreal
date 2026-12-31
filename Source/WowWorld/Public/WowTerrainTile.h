@@ -60,6 +60,7 @@ public:
 private:
     friend class AWowWorldManager;
     friend class FIdleWowSkyLocalGeometry;
+    friend class FIdleWowSkyDoodadColumns;
     friend class FIdleWowSkyWmoFailedStartBudget;
     friend struct WowSkyGeometry::FSample;
     friend class FIdleWowOutdoorSwimmingTest;
@@ -80,8 +81,7 @@ private:
     TArray<TArray<FAdtDoodadPlacement>> PendingDoodads;
 #if !UE_BUILD_SHIPPING
     bool bSkyObjectScanComplete = false;
-    mutable bool bSkyCollisionReady = false;
-    bool IsSkyCollisionReady() const;
+    uint32 SkyGeometryBuildRevision = 0;
 #endif
 
     UMaterialInterface* GetDefaultTerrainMaterial() const;

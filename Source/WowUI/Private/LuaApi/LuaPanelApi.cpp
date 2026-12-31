@@ -9,6 +9,7 @@
 #include "WowSavedVariables.h"
 #include "WowUiText.h"
 #include "WowMapUi.h"
+#include "WowQuestDialogText.h"
 #include "WowQuestMenuUi.h"
 #include "WowQuestMenuReadiness.h"
 #include "WowQuestRewardUi.h"
@@ -402,6 +403,31 @@ FString QuestText(FWowLuaContext* C,const FString& Text)
 {
     const auto* P=C && C->EntityManager?C->EntityManager->GetLocalPlayer():nullptr; const auto* Race=P?FDbcStore::Get().ChrRaces().GetById(P->GetRaceId()):nullptr;
     return WowQuestText(Text,C && C->ConnectionManager?C->ConnectionManager->GetCharacterName():FString(),P?P->GetClassId():0,Race?Race->Name:FString(),P && P->GetGenderId()==1);
+}
+
+enum class EQuestTextField { Title, Description, Objectives, Progress, Reward };
+
+int PushQuestDialogText(lua_State* L, EQuestTextField Field)
+{
+    auto* Context = WowLuaApi::GetContext(L);
+    const auto* Quest = QuestDialog(Context);
+    const FString* Text = nullptr;
+    if (Quest)
+    {
+        const bool bProgress = Quest->RequestedItems.IsSet();
+        const bool bOffer = !bProgress && !Context->bQuestRewardPage;
+        switch (Field)
+        {
+            case EQuestTextField::Title: Text = &Quest->Title; break;
+            case EQuestTextField::Description: if (bOffer) Text = &Quest->Details; break;
+            case EQuestTextField::Objectives: if (bOffer) Text = &Quest->Objectives; break;
+            case EQuestTextField::Progress: if (bProgress) Text = &Quest->Details; break;
+            case EQuestTextField::Reward: if (Context->bQuestRewardPage) Text = &Quest->Details; break;
+        }
+    }
+    const FString Result = Text ? QuestText(Context, *Text) : FString();
+    lua_pushstring(L, TCHAR_TO_UTF8(*Result));
+    return 1;
 }
 uint16 QuestField(const FWowEntity* Player, uint32 Id)
 {
@@ -1136,6 +1162,20 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     RegisterPanel(L,"GetSuggestedGroupNum",[](lua_State* S)->int {
         const auto* Quest = QuestDialog(GetContext(S));
         lua_pushinteger(S, Quest ? Quest->SuggestedPlayers : 0);
+        return 1;
+    });
+    RegisterPanel(L,"GetTitleText",[](lua_State* S)->int { return PushQuestDialogText(S, EQuestTextField::Title); });
+    RegisterPanel(L,"GetQuestText",[](lua_State* S)->int { return PushQuestDialogText(S, EQuestTextField::Description); });
+    RegisterPanel(L,"GetObjectiveText",[](lua_State* S)->int { return PushQuestDialogText(S, EQuestTextField::Objectives); });
+    RegisterPanel(L,"GetProgressText",[](lua_State* S)->int { return PushQuestDialogText(S, EQuestTextField::Progress); });
+    RegisterPanel(L,"GetRewardText",[](lua_State* S)->int { return PushQuestDialogText(S, EQuestTextField::Reward); });
+    RegisterPanel(L,"GetQuestBackgroundMaterial",[](lua_State* S)->int {
+        const auto* Context = GetContext(S);
+        const auto* Quest = QuestDialog(Context);
+        const auto* Menu = Quest ? nullptr : ShownQuestMenu(Context, true);
+        const auto* Material = Quest || Menu ? WowQuestDialogText::BackgroundMaterial(Context->ConnectionManager->PacketHandler,
+            Quest ? Quest->QuestGiverGuid : Menu->Guid) : nullptr;
+        if (Material) lua_pushstring(S, TCHAR_TO_UTF8(**Material)); else lua_pushnil(S);
         return 1;
     });
     RegisterPanel(L,"GetNumQuestChoices",[](lua_State* S)->int { return PushQuestDialogItemCount(S, "choice"); });

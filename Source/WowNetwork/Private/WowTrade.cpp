@@ -39,10 +39,15 @@ const FWowItemEntity* UWowConnectionManager::ResolvePendingItemSpellSource() con
         && !IsItemInTrade(Source->Guid) && !IsItemInOutgoingMail(Source->Guid) ? Source : nullptr;
 }
 
+void UWowConnectionManager::InvalidateUnknownItemSpell()
+{
+    if (PendingItemSpell.Spell && !PendingItemSpell.Source && !HasPendingItemSpell()) CancelItemSpell();
+}
+
 bool UWowConnectionManager::HasPendingItemSpell() const
 {
     return PendingItemSpell.Spell && !PendingItemSpell.bWorldObject &&
-        (!PendingItemSpell.Source || ResolvePendingItemSpellSource());
+        (PendingItemSpell.Source ? ResolvePendingItemSpellSource() != nullptr : PacketHandler.KnownSpells.Contains(PendingItemSpell.Spell));
 }
 
 bool UWowConnectionManager::HasPendingWorldItemSpell() const

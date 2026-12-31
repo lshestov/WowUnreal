@@ -719,6 +719,7 @@ private:
     void WriteItemUse(uint8 Bag, uint8 Slot, uint64 ItemGuid, uint32 SpellId,
         uint64 TargetGuid, uint32 TargetMask, uint32 GlyphSocket);
     uint32 PendingFriendlySpell = 0;
+    void InvalidateUnknownItemSpell();
     const FWowItemEntity* ResolvePendingItemSpellSource() const;
     FCursorPayloadState CursorPayload;
     bool RepairCursor=false;

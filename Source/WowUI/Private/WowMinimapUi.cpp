@@ -134,7 +134,7 @@ FWowWmoLocation WowMinimapUi::Location(FWowLuaContext* C)
 float WowMinimapUi::Radius(FWowLuaContext* C) {return Radius(C,C && View(C).Location.Minimap);}
 float WowMinimapUi::Radius(FWowLuaContext* C,bool Indoors)
 {
-    const int32 Zoom=C && C->FrameManager?FMath::Clamp(C->FrameManager->MinimapZoom,0,5):0;
+    const int32 Zoom=C && C->FrameManager?FMath::Clamp(C->FrameManager->MinimapZoom,0,5):FWowFrameManager::DefaultMinimapZoom;
     static const float Outdoor[]={233.33333f,200.f,166.66667f,133.33333f,100.f,66.66667f},Indoor[]={150,120,90,60,40,25}; return Indoors?Indoor[Zoom]:Outdoor[Zoom];
 }
 FVector2D WowMinimapUi::Offset(FWowLuaContext* C,const FVector& Center,const FVector& P,float R,float Facing)

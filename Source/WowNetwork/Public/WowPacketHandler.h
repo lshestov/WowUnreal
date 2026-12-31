@@ -161,6 +161,7 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FOnGossipMenu, const FWowGossipMenu&);
 DECLARE_MULTICAST_DELEGATE(FOnQuestLogChanged);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnPlayedTime, uint32 /*Total*/, uint32 /*ThisLevel*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnInitialSpells, const TArray<uint32>& /*SpellIds*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnKnownSpellRemoved, uint32 /*SpellId*/);
 DECLARE_MULTICAST_DELEGATE(FOnActionButtonsUpdated);
 DECLARE_DELEGATE_TwoParams(FOnWowAttackModeChanged, bool /* Ranged */, bool /* Active */);
 
@@ -1211,6 +1212,7 @@ public:
     FOnQuestLogChanged OnQuestLogChanged;
     FOnPlayedTime OnPlayedTime;
     FOnInitialSpells OnInitialSpells;
+    FOnKnownSpellRemoved OnKnownSpellRemoved;
     FOnActionButtonsUpdated OnActionButtonsUpdated;
 
     /** Bind this to send packets back to the server (e.g. TIME_SYNC_RESP) */

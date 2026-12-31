@@ -1275,14 +1275,14 @@ uses the stationary Chopper.
 ### Remaining direct calls after the quest dialog checks
 
 The same 2,796 source fragments contain 17,019 direct calls to 3,957
-names. Of the 289 globals in the first classified list, 128 still
+names. Of the 289 globals in the first classified list, 122 still
 lack functions in this HUD snapshot. Their original classifications
 are useful for choosing tests.
 
 | Original caller classification | Names |
 | --- | ---: |
 | Requires another service or feature | 72 |
-| Uses a different route in this client | 19 |
+| Uses a different route in this client | 13 |
 | Outside the current Windows sample | 25 |
 | Conditional on a specific interaction | 7 |
 | Lua callbacks | 5 |
@@ -1910,6 +1910,39 @@ wait for the actual First Aid product and cover a trainer, a batch and
 another login. The Development input probe keeps a simulated modifier
 held across changes of viewport focus until its explicit key-up. Check
 440 repeats the item links with an open chat editor on the reward panel.
+
+### Quest pages and trainer portraits
+
+The live page supplies `GetTitleText`, `GetQuestText`, `GetObjectiveText`,
+`GetProgressText`, `GetRewardText` and `GetQuestBackgroundMaterial`.
+Reading before opening or after closing returns empty text and nil
+material. Progress and reward text belong to separate pages. Scenario
+440 checks both while linking the required item and an optional reward.
+The player still receives the selected shoes.
+
+For a questgiver object the material comes from field 2 of its template.
+The Un'Goro board 174682 uses row 5 of PageTextMaterial. Scenario 457
+shows the four Bronze textures and gold headings for quest 4501. All
+four textures must load together. The Westfall Deed in scenario 107
+uses the normal parchment. Both tests read the active text from Lua.
+
+After gossip closes, `npc` can still refer to the current trainer.
+Scenario 191 checks Michelle Belle on both visits, including a visit
+with the target cleared. The name, portrait request and rendered
+portrait identify the trainer. The First Aid panel then shows the
+player's own portrait. The editor also checks switching trainers and
+closing the panel.
+
+### Forgetting an enchantment
+
+Scenario 458 applies Minor Health to Armor Vellum and creates scroll
+38679. Forgetting another formula keeps the current target cursor.
+Removing 7418 from the spellbook clears that cursor. No cast request
+(`012E`) follows the attempted use. The owned scroll remains usable
+through `00AB` and applies enchantment 41 to the bracers. The editor
+also checks a replacement spell, a full spellbook update and the
+enchanting service slot in trade. This guards against submitting
+a spell the player no longer knows.
 
 ## Remaining compatibility work
 

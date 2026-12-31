@@ -38,7 +38,7 @@
     },
     {
       "op": "lua",
-      "code": "assert(UnitName('player'):match('^Uiq') and Minimap:IsVisible() and IsOutdoors() and not IsFlying() and not IsSwimming()); QAIsleMap={zoom=Minimap:GetZoom(),rotate=GetCVar('rotateMinimap')}; print('QA_MINIMAP_ISLE login zoom='..QAIsleMap.zoom)"
+      "code": "assert(UnitName('player'):match('^Uiq') and Minimap:IsVisible() and IsOutdoors() and not IsFlying() and not IsSwimming()); QAIsleMap={zoom=Minimap:GetZoom(),rotate=GetCVar('rotateMinimap')}; print('QA_MINIMAP_ISLE login zoom='..QAIsleMap.zoom); assert(QAIsleMap.zoom==3)"
     },
     {
       "op": "inspect_frame",
@@ -55,7 +55,7 @@
     },
     {
       "op": "lua",
-      "code": "SetCVar('rotateMinimap','0'); Minimap:SetZoom(3); assert(Minimap:GetZoom()==3)"
+      "code": "SetCVar('rotateMinimap','0'); Minimap:SetZoom(0); assert(Minimap:GetZoom()==0)"
     },
     {
       "op": "wait",
@@ -63,7 +63,7 @@
     },
     {
       "op": "capture",
-      "name": "02-isle-zoom3"
+      "name": "02-isle-zoom0"
     },
     {
       "op": "lua",

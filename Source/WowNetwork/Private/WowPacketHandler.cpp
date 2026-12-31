@@ -1734,8 +1734,10 @@ void FWowPacketHandler::HandleSupersededSpell(FPacketReader& R)
     else if (Position != INDEX_NONE) SpellLearnOrder[Position] = NewId;
     else SpellLearnOrder.Add(NewId);
     ++SpellBookRevision;
-    KnownSpells.Remove(OldId);
-    KnownSpells.Add(NewId); ReplaceSpellActions(OldId,NewId);
+    const bool bRemoved = KnownSpells.Remove(OldId) != 0;
+    KnownSpells.Add(NewId);
+    if (bRemoved) OnKnownSpellRemoved.Broadcast(OldId);
+    ReplaceSpellActions(OldId, NewId);
     UE_LOG(LogWowPacket,Log,TEXT("SUPERCEDED_SPELL: %u -> %u"),OldId,NewId);
 }
 
@@ -1744,14 +1746,15 @@ void FWowPacketHandler::HandleSupersededSpell(FPacketReader& R)
 
 void FWowPacketHandler::HandleRemovedSpell(FPacketReader& R)
 {
-    if (!R.CanRead(4)) return;
+    if (R.Remaining() != 4) return;
 
-    uint32 SpellId = R.ReadU32();
+    const uint32 SpellId = R.ReadU32();
 
     if (KnownSpells.Remove(SpellId))
     {
         SpellLearnOrder.Remove(SpellId);
         ++SpellBookRevision;
+        OnKnownSpellRemoved.Broadcast(SpellId);
     }
 
     UE_LOG(LogWowPacket, Log, TEXT("REMOVED_SPELL: spell=%u"), SpellId);

@@ -1,0 +1,102 @@
+{
+  "description": "Open the real level-55 Beware of Pterrordax board and capture the Bronze page with the original 12340 dialog text.",
+  "qaRace": 1,
+  "qaClass": 1,
+  "qaLevel": 55,
+  "qaGm": false,
+  "qaPosition": {
+    "map": 1,
+    "x": -6173.34,
+    "y": -1079.9,
+    "z": -202.574,
+    "facing": 2.077
+  },
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "pterrordax-sign-use",
+      "phase": "bronze-offer",
+      "direction": "tx",
+      "opcode": "00B1",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "pterrordax-offer",
+      "phase": "bronze-offer",
+      "direction": "rx",
+      "opcode": "0188",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "pterrordax-not-accepted",
+      "direction": "tx",
+      "opcode": "0189",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 1,
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 60
+    },
+    {
+      "op": "time",
+      "minutes": 720
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('questfadingdisable','1'); assert(GetTitleText()=='' and GetQuestBackgroundMaterial()==nil); print('QA_MOVE bronze-offer')"
+    },
+    {
+      "op": "click_world_object",
+      "entry": 174682,
+      "nativeMouse": true,
+      "timeout": 25
+    },
+    {
+      "op": "wait_dialog",
+      "id": 4501,
+      "timeout": 18
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Kill 10 Frenzied Pterrordax",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetTitleText()=='Beware of Pterrordax' and GetQuestText():find('A skilled fighter',1,true) and GetObjectiveText():find('Kill 10 Frenzied Pterrordax',1,true) and GetProgressText()=='' and GetRewardText()=='' and GetQuestBackgroundMaterial()=='Bronze')"
+    },
+    {
+      "op": "capture",
+      "name": "01-pterrordax-bronze-offer"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Decline",
+      "label": "decline-bronze-offer",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 12
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetTitleText()=='' and GetQuestText()=='' and GetObjectiveText()=='' and GetProgressText()=='' and GetRewardText()=='' and GetQuestBackgroundMaterial()==nil)"
+    }
+  ]
+}

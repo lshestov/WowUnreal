@@ -218,6 +218,18 @@ bool FHudMinimapWorldEntry::RunTest(const FString&)
         OutlandSeam.IsSet() && OutlandSeam->R == 0 && OutlandSeam->G == 0 && OutlandSeam->B == 0);
     TestTrue(TEXT("The nearby Hellfire shore remains textured"), HasMapArt(128, 246));
 
+    // The same point at the 12340 default is farther from the shore than the minimap radius.
+    Renderer.NextDraw = FPlatformTime::Seconds() + 1.0;
+    Frames.MinimapZoom = FWowFrameManager::DefaultMinimapZoom;
+    Renderer.Tick(World);
+    const auto DefaultZoomShore = MapPixel(128, 246);
+    TestTrue(TEXT("The Hellfire shore is beyond the default outdoor radius"),
+        DefaultZoomShore.IsSet() && DefaultZoomShore->R == 0 && DefaultZoomShore->G == 0 && DefaultZoomShore->B == 0);
+    Renderer.NextDraw = FPlatformTime::Seconds() + 1.0;
+    Frames.MinimapZoom = 0;
+    Renderer.Tick(World);
+    TestTrue(TEXT("Zooming back out immediately restores the shore before the next timed redraw"), HasMapArt(128, 246));
+
     const auto MoveMinimap = [&](uint32 MapId, const FVector& Position)
     {
         Packets.CurrentMapId = MapId;

@@ -1,5 +1,6 @@
 #include "WowGameUI.h"
 #include "WowUiText.h"
+#include "WowQuestDialogText.h"
 #include "WowQuestMenuReadiness.h"
 #include "Formats/Dbc/DbcStore.h"
 #include "Widgets/SWowLootWindow.h"
@@ -138,7 +139,7 @@ void UWowGameUI::HideVendorWindow()
     }
 }
 
-void UWowGameUI::PrepareQuestDialog(uint64 Guid, const FWowQuestDetails* Details)
+void UWowGameUI::PrepareQuestDialog(uint64 Guid, const FWowQuestDetails* Details, bool bQuestList)
 {
     CreateWidgets();
     auto* GameInstance = GetWorld() ? GetWorld()->GetGameInstance() : nullptr;
@@ -160,7 +161,8 @@ void UWowGameUI::PrepareQuestDialog(uint64 Guid, const FWowQuestDetails* Details
             else Name = Packets->CreatureNameCache.FindRef(Entity->Entry);
         }
     }
-    QuestDialog->SetPresentation(*UI,Name,Entity && Entity->IsUnit() ? Guid : 0);
+    const auto* Material = Packets && (Details || bQuestList) ? WowQuestDialogText::BackgroundMaterial(*Packets, Guid) : nullptr;
+    QuestDialog->SetPresentation(*UI,Name,Entity && Entity->IsUnit() ? Guid : 0,Material);
     if (Details) QuestDialog->PrepareItems(*UI, ConnectionManager, *Details);
 }
 
@@ -205,7 +207,7 @@ void UWowGameUI::HideQuestDialog()
 
 void UWowGameUI::ShowGossip(const FWowGossipMenu& Menu)
 {
-    PrepareQuestDialog(Menu.Guid);
+    PrepareQuestDialog(Menu.Guid, nullptr, Menu.bQuestList);
     if (!QuestDialog) return;
     auto DisplayMenu = Menu;
     DisplayMenu.Greeting = FormatNpcText(Menu.Greeting, ConnectionManager);

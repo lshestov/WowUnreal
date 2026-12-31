@@ -1,0 +1,300 @@
+{
+  "description": "Make the Minor Health scroll on Armor Vellum. Forget an unrelated recipe and then the armed enchant. Verify the stale cast is blocked and the item-sourced scroll still enchants the original bracers.",
+  "qaRace": 1,
+  "qaClass": 8,
+  "qaLevel": 10,
+  "qaGm": true,
+  "qaPosition": {
+    "map": 0,
+    "x": -9463.28,
+    "y": 64.49,
+    "z": 56.5,
+    "facing": 0
+  },
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "vellum-create-scroll-012E",
+      "phase": "vellum-create-scroll",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 12,
+      "maxBytes": 19
+    },
+    {
+      "name": "vellum-create-scroll-00AB",
+      "phase": "vellum-create-scroll",
+      "direction": "tx",
+      "opcode": "00AB",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "forget-other-enchanting-recipe-0203",
+      "phase": "forget-other-enchanting-recipe",
+      "direction": "rx",
+      "opcode": "0203",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "forget-other-enchanting-recipe-012E",
+      "phase": "forget-other-enchanting-recipe",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "forget-other-enchanting-recipe-00AB",
+      "phase": "forget-other-enchanting-recipe",
+      "direction": "tx",
+      "opcode": "00AB",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "forget-armed-enchant-0203",
+      "phase": "forget-armed-enchant",
+      "direction": "rx",
+      "opcode": "0203",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "forget-armed-enchant-012E",
+      "phase": "forget-armed-enchant",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "forget-armed-enchant-00AB",
+      "phase": "forget-armed-enchant",
+      "direction": "tx",
+      "opcode": "00AB",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "scroll-reuses-unlearned-spell-00AB",
+      "phase": "scroll-reuses-unlearned-spell",
+      "direction": "tx",
+      "opcode": "00AB",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "scroll-reuses-unlearned-spell-012E",
+      "phase": "scroll-reuses-unlearned-spell",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 120
+    },
+    {
+      "op": "assert_map",
+      "id": 0
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 35
+    },
+    {
+      "op": "assert_position",
+      "position": [
+        -9463.28,
+        64.49,
+        56.5
+      ],
+      "tolerance": 1.5,
+      "timeout": 25
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('player'):match('^Uiq[a-z]+$') and UnitLevel('player')==10 and not UnitIsDeadOrGhost('player'))\nfor _,id in ipairs({6218,10940,2853,38682,38679}) do assert(GetItemCount(id)==0) end\n\nfunction QAEnchantCommand(command)\n    ClearTarget()\n    assert(UnitName('player'):match('^Uiq[a-z]+$') and UnitLevel('player')==10 and not UnitExists('target'))\n    SendChatMessage(command,'SAY')\nend\n\nfunction QAEnchantRow(spell)\n    if not TradeSkillFrame or not TradeSkillFrame:IsVisible() then return end\n    for i=1,GetNumTradeSkills() do\n        if GetTradeSkillInfo(i)==GetSpellInfo(spell) then return i end\n    end\nend\n\nfunction QAEnchantBagItem(id)\n    for i=1,GetContainerNumSlots(0) do\n        if GetContainerItemID(0,i)==id then return i,GetContainerItemLink(0,i) end\n    end\nend\n\nfunction QAEnchantValue()\n    local slot,link=QAEnchantBagItem(2853)\n    if slot and link then return tonumber(link:match('item:2853:(%d+):')) end\nend\nQAEnchantCommand('.learn 7411')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(7411) and FindSpellBookSlotByID(7411)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "if not IsSpellKnown(7418) then QAEnchantCommand('.learn 7418') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(7418)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "if not IsSpellKnown(7421) then QAEnchantCommand('.learn 7421') end"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(7421)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QAEnchantCommand('.additem 6218 1')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(6218)==1 and GetItemInfo(6218) and QAEnchantBagItem(6218)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QAEnchantCommand('.additem 10940 3')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(10940)==3 and GetItemInfo(10940) and QAEnchantBagItem(10940)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QAEnchantCommand('.additem 2853 1')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(2853)==1 and GetItemInfo(2853) and QAEnchantBagItem(2853)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QAEnchantCommand('.additem 38682 1')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(38682)==1 and GetItemInfo(38682) and QAEnchantBagItem(38682)",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "QAEnchantCommand('.gm off'); CastSpell(assert(FindSpellBookSlotByID(7411)),'spell')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAEnchantRow(7418) and QAEnchantRow(7421) and QAEnchantValue()==0",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "local row=assert(QAEnchantRow(7418))\nTradeSkillFrame_SetSelection(row)\nlocal tool,available=GetTradeSkillTools(row)\nassert(tool=='Runed Copper Rod' and available==1 and select(3,GetTradeSkillInfo(row))==3)\nassert(TradeSkillFrame.selectedSkill==row and GetTradeSkillSelectionIndex()==row and not SpellIsTargeting())\nprint('QA_MOVE vellum-create-scroll')"
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillCreateButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SpellIsTargeting() and SpellCanTargetItem()==1",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local slot=assert(QAEnchantBagItem(38682)); PickupContainerItem(0,slot)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not SpellIsTargeting() and GetItemCount(38682)==0 and GetItemCount(38679)==1 and GetItemInfo(38679) and QAEnchantBagItem(38679) and GetItemCount(10940)==2 and QAEnchantValue()==0",
+      "timeout": 22
+    },
+    {
+      "op": "capture",
+      "name": "01-vellum-produced-scroll"
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAEnchantRow(7418) and TradeSkillFrame.selectedSkill==QAEnchantRow(7418)); print('QA_MOVE forget-other-enchanting-recipe')"
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillCreateButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "SpellIsTargeting() and SpellCanTargetItem()==1",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAEnchantCommand('.unlearn 7421')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not IsSpellKnown(7421) and not QAEnchantRow(7421) and IsSpellKnown(7418) and QAEnchantRow(7418) and SpellIsTargeting() and SpellCanTargetItem()==1",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "assert(SpellIsTargeting() and SpellCanTargetItem()==1); print('QA_MOVE forget-armed-enchant'); QAEnchantCommand('.unlearn 7418')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not IsSpellKnown(7418) and GetTradeSkillLine()=='Enchanting' and TradeSkillFrame:IsVisible() and not QAEnchantRow(7418) and not SpellIsTargeting() and SpellCanTargetItem()==nil",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "SpellTargetItem(2853); assert(GetItemCount(10940)==2 and GetItemCount(38679)==1 and QAEnchantValue()==0 and not SpellIsTargeting())"
+    },
+    {
+      "op": "capture",
+      "name": "02-forgotten-enchant-cursor-gone"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not IsSpellKnown(7418)); print('QA_MOVE scroll-reuses-unlearned-spell'); local slot=assert(QAEnchantBagItem(38679)); UseContainerItem(0,slot)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not IsSpellKnown(7418) and SpellIsTargeting() and SpellCanTargetItem()==1 and GetItemCount(38679)==1",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local slot=assert(QAEnchantBagItem(2853)); PickupContainerItem(0,slot)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not SpellIsTargeting() and not IsSpellKnown(7418) and GetItemCount(38679)==0 and GetItemCount(10940)==2 and QAEnchantValue()==41",
+      "timeout": 22
+    },
+    {
+      "op": "capture",
+      "name": "03-scroll-enchanted-bracers"
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeSkillCancelButton",
+      "timeout": 8
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not TradeSkillFrame:IsVisible() and not SpellIsTargeting() and GetItemCount(38679)==0 and GetItemCount(10940)==2 and QAEnchantValue()==41",
+      "timeout": 14
+    }
+  ]
+}

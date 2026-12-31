@@ -61,6 +61,14 @@ UWowConnectionManager::UWowConnectionManager()
     });
     PacketHandler.OnPlayerInventoryUpdate.AddUObject(this, &UWowConnectionManager::ResumeItemActionAfterInventoryUpdate);
     PacketHandler.OnActionButtonsUpdated.AddUObject(this, &UWowConnectionManager::InvalidateDeferredItemContext);
+    PacketHandler.OnKnownSpellRemoved.AddWeakLambda(this, [this](uint32 SpellId)
+    {
+        if (PendingItemSpell.Spell == SpellId) InvalidateUnknownItemSpell();
+    });
+    PacketHandler.OnInitialSpells.AddWeakLambda(this, [this](const TArray<uint32>&)
+    {
+        InvalidateUnknownItemSpell();
+    });
     PacketHandler.EntityManager.OnEntityUpdated.AddWeakLambda(this, [this](const FWowEntity& Entity)
     {
         if ((DeferredItemAction || PendingItemBinding) && Entity.Guid == PacketHandler.EntityManager.LocalPlayerGuid)

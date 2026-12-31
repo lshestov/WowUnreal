@@ -5,7 +5,10 @@
 #include "Coord/WowCoordinate.h"
 #include "Engine/World.h"
 #include "Formats/WdtTypes.h"
+#include "HAL/PlatformTime.h"
+#include "ProceduralMeshComponent.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "WowDoodadManager.h"
 #include "WowTerrainTile.h"
 #include "WowWmoArea.h"
 #include "WowWorldCollision.h"
@@ -23,6 +26,16 @@ FBox SkyColumnEyeBounds(const FAdtWmoPlacement& Placement)
     return FBox(Bounds.Min - FVector(MarginYards, WowSkyGeometry::RoofTraceCm / FWowCoordinate::SCALE + MarginYards, MarginYards),
         Bounds.Max + FVector(MarginYards, FloorDepthYards + MarginYards, MarginYards));
 }
+FBox WorldColumnEyeBounds(const FBox& Bounds)
+{
+    if (!Bounds.IsValid || Bounds.Min.ContainsNaN() || Bounds.Max.ContainsNaN())
+        return FBox(ForceInit);
+    // Match the upward roof ray and the lower extent of the WMO floor query.
+    constexpr double Margin = .25 * FWowCoordinate::SCALE;
+    return FBox(Bounds.Min - FVector(Margin, Margin, WowSkyGeometry::RoofTraceCm + Margin),
+        Bounds.Max + FVector(Margin, Margin, 12. * FWowCoordinate::SCALE + Margin));
+}
+
 bool HasRoof(UWorld& World, const FVector& Eye)
 {
     TRACE_CPUPROFILER_EVENT_SCOPE(WowSkyRoofTrace);
@@ -40,11 +53,154 @@ bool WowSkyGeometry::IsCoveredEye(UWorld& World, const FVector& Eye, uint32 MapI
     return Area.Indoors || Area.bUsesWmoLighting;
 }
 
-bool AWowTerrainTile::IsSkyCollisionReady() const
+void WowSkyGeometry::FSample::BuildDoodadCandidates(const AWowTerrainTile& Tile, FTileWork& Work, const FVector& Eye)
 {
-    // When the immutable ADT doodad list is exhausted, only its final collision cooks can still be outstanding.
-    if (!bSkyCollisionReady) bSkyCollisionReady = FWowWorldCollision::IsReady(this);
-    return bSkyCollisionReady;
+    TRACE_CPUPROFILER_EVENT_SCOPE(WowSkyDoodadCandidates);
+    const FVector Margin(8., 8., 4.);
+    Work.DoodadRegion = FBox(Eye - Margin * FWowCoordinate::SCALE, Eye + Margin * FWowCoordinate::SCALE);
+    Work.Doodads.Reset();
+    Work.FirstUnknownJob = INDEX_NONE;
+    Work.UnknownModel.Reset();
+    for (int32 Job = Work.DoodadJobs.Num(); Job < Tile.PendingDoodads.Num(); ++Job)
+    {
+        const auto& Placements = Tile.PendingDoodads[Job];
+        const int32 NameIndex = Placements.IsEmpty() ? INDEX_NONE : Placements[0].NameIndex;
+        const auto Model = Tile.DoodadPaths.IsValidIndex(NameIndex)
+            ? FWowDoodadManager::FindParsedM2ForSky(Tile.DoodadPaths[NameIndex]) : nullptr;
+        if (!Model)
+        {
+            // The MDDF origin alone does not bound authored physics. Jobs pop
+            // from the end, so the first unknown still blocks until consumed.
+            Work.FirstUnknownJob = Job;
+            if (Tile.DoodadPaths.IsValidIndex(NameIndex)) Work.UnknownModel = Tile.DoodadPaths[NameIndex];
+            Work.NextUnknownCheck = FPlatformTime::Seconds() + .1;
+            break;
+        }
+        if (Model->CollisionVertices.IsEmpty() || Model->CollisionIndices.Num() < 3)
+        {
+            Work.DoodadJobs.Emplace();
+            continue;
+        }
+
+        FPendingDoodadJob JobBounds;
+        JobBounds.Instances.Reserve(Placements.Num());
+        FBox LocalBounds(ForceInit);
+        for (const FVector& Vertex : Model->CollisionVertices)
+        {
+            if (Vertex.ContainsNaN())
+            {
+                Work.FirstUnknownJob = Job;
+                break;
+            }
+            LocalBounds += FWowCoordinate::ModelToUE(Vertex);
+        }
+        if (Work.FirstUnknownJob != INDEX_NONE) break;
+        for (const auto& Placement : Placements)
+        {
+            if (!Tile.DoodadPaths.IsValidIndex(Placement.NameIndex) ||
+                Tile.DoodadPaths[Placement.NameIndex] != Tile.DoodadPaths[NameIndex] ||
+                Placement.Position.ContainsNaN() || Placement.Rotation.ContainsNaN())
+            {
+                Work.FirstUnknownJob = Job;
+                break;
+            }
+            const FVector Origin = FWowCoordinate::AdtToUE(Placement.Position.X, Placement.Position.Y, Placement.Position.Z);
+            const FTransform Instance(FWowCoordinate::WowRotationToUE(Placement.Rotation.X, Placement.Rotation.Y, Placement.Rotation.Z),
+                Origin, FVector(Placement.GetScaleFloat()));
+            const FBox Bounds = WorldColumnEyeBounds(LocalBounds.TransformBy(Instance));
+            if (!Bounds.IsValid)
+            {
+                Work.FirstUnknownJob = Job;
+                break;
+            }
+            JobBounds.EyeBounds += Bounds;
+            JobBounds.Instances.Add(Bounds);
+        }
+        if (Work.FirstUnknownJob != INDEX_NONE) break;
+        Work.DoodadJobs.Add(MoveTemp(JobBounds));
+    }
+    for (int32 Job = 0; Job < Work.DoodadJobs.Num(); ++Job)
+    {
+        const auto& Bounds = Work.DoodadJobs[Job];
+        if (!Bounds.EyeBounds.IsValid || !Bounds.EyeBounds.Intersect(Work.DoodadRegion)) continue;
+        for (const auto& Instance : Bounds.Instances)
+            if (Instance.Intersect(Work.DoodadRegion)) Work.Doodads.Add({Instance, Job});
+    }
+}
+
+WowSkyGeometry::EStatus WowSkyGeometry::FSample::EvaluateTile(AWowTerrainTile& Tile, const FVector& Eye)
+{
+    auto& Work = TileWork.FindOrAdd(&Tile);
+    if (Work.BuildRevision != Tile.SkyGeometryBuildRevision)
+    {
+        Work = FTileWork{};
+        Work.BuildRevision = Tile.SkyGeometryBuildRevision;
+    }
+    const int32 Pending = Tile.PendingDoodads.Num();
+    if (Pending < Work.DoodadJobs.Num())
+        Work.DoodadJobs.SetNum(Pending, EAllowShrinking::No);
+    if (Pending > 0)
+    {
+        if (Pending > Work.DoodadJobCount || !Work.DoodadRegion.IsInsideOrOn(Eye))
+            BuildDoodadCandidates(Tile, Work, Eye);
+        else if (Pending < Work.DoodadJobCount)
+            Work.Doodads.RemoveAll([Pending](const auto& Entry) { return Entry.JobIndex >= Pending; });
+        if (Work.FirstUnknownJob != INDEX_NONE && Work.FirstUnknownJob < Pending &&
+            !Work.UnknownModel.IsEmpty() && FPlatformTime::Seconds() >= Work.NextUnknownCheck)
+        {
+            Work.NextUnknownCheck = FPlatformTime::Seconds() + .1;
+            if (FWowDoodadManager::FindParsedM2ForSky(Work.UnknownModel))
+                BuildDoodadCandidates(Tile, Work, Eye);
+        }
+        if ((Work.FirstUnknownJob != INDEX_NONE && Work.FirstUnknownJob < Pending) ||
+            Work.Doodads.ContainsByPredicate([&](const auto& Entry) { return Entry.EyeBounds.IsInsideOrOn(Eye); }))
+        {
+            Work.DoodadJobCount = Pending;
+            return EStatus::Doodads;
+        }
+    }
+    Work.DoodadJobCount = Pending;
+
+    if (Work.CollisionScanCount != Pending)
+    {
+        TRACE_CPUPROFILER_EVENT_SCOPE(WowSkyDoodadPhysics);
+        // The only new cooks on this already loaded tile come from completing
+        // a doodad job. The terrain cook was installed when the tile was built.
+        Work.CollisionScanCount = Pending;
+        Work.Cooks.Reset();
+        TInlineComponentArray<UProceduralMeshComponent*> Components(&Tile);
+        for (auto* Component : Components)
+        {
+            if (Component->GetCollisionEnabled() == ECollisionEnabled::NoCollision ||
+                Component->BodyInstance.IsValidBodyInstance() || !Component->ContainsPhysicsTriMeshData(true))
+                continue;
+            FBox Bounds(ForceInit);
+            for (int32 Index = 0; Index < Component->GetNumSections(); ++Index)
+            {
+                const auto* Section = Component->GetProcMeshSection(Index);
+                if (!Section || !Section->bEnableCollision) continue;
+                if (!Section->SectionLocalBox.IsValid || Section->SectionLocalBox.Min.ContainsNaN() ||
+                    Section->SectionLocalBox.Max.ContainsNaN())
+                {
+                    Bounds = FBox(ForceInit);
+                    break;
+                }
+                Bounds += Section->SectionLocalBox;
+            }
+            Work.Cooks.Add({Component, WorldColumnEyeBounds(Bounds.IsValid
+                ? Bounds.TransformBy(Component->GetComponentTransform()) : Bounds)});
+        }
+    }
+    Work.Cooks.RemoveAll([](const auto& Cook)
+    {
+        const auto* Component = Cook.Component.Get();
+        return !Component || Component->GetCollisionEnabled() == ECollisionEnabled::NoCollision ||
+            Component->BodyInstance.IsValidBodyInstance();
+    });
+    if (Work.Cooks.ContainsByPredicate([&](const auto& Cook)
+        { return !Cook.EyeBounds.IsValid || Cook.EyeBounds.IsInsideOrOn(Eye); }))
+        return EStatus::TileCollision;
+    return EStatus::Ready;
 }
 
 void WowSkyGeometry::FSample::UpdatePlacements(AWowWorldManager& World, const FVector& AdtEye, FTiles&& Tiles)
@@ -108,15 +264,23 @@ WowSkyGeometry::EStatus WowSkyGeometry::FSample::Evaluate(AWowWorldManager& Worl
             if (!World.WdtData->TileExists[X][Y]) continue;
             auto* Tile = World.LoadedTiles.FindRef(World.TileKey(X, Y)).Get();
             if (!IsValid(Tile)) return EStatus::Terrain;
-            // MDDF has no placement extents. Keep this gate local and wait for its cook.
-            if (Tile->HasPendingDoodads()) return EStatus::Doodads;
-            if (!Tile->IsSkyCollisionReady()) return EStatus::TileCollision;
             Tiles.Emplace(Tile);
         }
     }
 
     const FVector AdtEye(Eye.Y / FWowCoordinate::SCALE + FWowCoordinate::ADT_CENTER_X,
         Eye.Z / FWowCoordinate::SCALE, -Eye.X / FWowCoordinate::SCALE + FWowCoordinate::ADT_CENTER_Z);
+    if (WorkTiles != Tiles)
+    {
+        WorkTiles = Tiles;
+        for (auto It = TileWork.CreateIterator(); It; ++It)
+            if (!WorkTiles.Contains(It.Key())) It.RemoveCurrent();
+    }
+    for (const auto& Tile : Tiles)
+    {
+        const EStatus TileStatus = EvaluateTile(*Tile.Get(), Eye);
+        if (TileStatus != EStatus::Ready) return TileStatus;
+    }
     UpdatePlacements(World, AdtEye, MoveTemp(Tiles));
     if (Placements.IsEmpty()) return EStatus::Ready;
 
@@ -187,6 +351,7 @@ WowSkyGeometry::EStatus WowSkyGeometry::FSample::Evaluate(AWowWorldManager& Worl
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/ScopeExit.h"
+#include "PhysicsEngine/BodySetup.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowSkyLocalGeometry, "WowUnreal.World.SkyLocalGeometry",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
@@ -341,6 +506,96 @@ bool FIdleWowSkyLocalGeometry::RunTest(const FString&)
 
     World->DestroyWorld(false);
     GEngine->DestroyWorldContext(World);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowSkyDoodadColumns, "WowUnreal.World.SkyDoodadColumns",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowSkyDoodadColumns::RunTest(const FString&)
+{
+    using E = WowSkyGeometry::EStatus;
+    FString Path;
+    FMpqManager Mpq;
+    if (!TestTrue(TEXT("Open the local M2 archives"),
+        FParse::Value(FCommandLine::Get(), TEXT("wowdata="), Path) && Mpq.Initialize(Path))) return false;
+
+    const FString Fence = TEXT("World\\Expansion01\\Doodads\\HellfirePeninsula\\DraeneiFence\\DR_POST_HELLFIRE_RUIN.M2");
+    const auto Model = FWowDoodadManager::GetOrParseM2(Fence, &Mpq);
+    if (!TestTrue(TEXT("The real fence has authored collision separate from its visual mesh"),
+        Model && Model->CollisionVertices.Num() == 71 && Model->CollisionIndices.Num() == 366)) return false;
+
+    auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+    if (!TestNotNull(TEXT("Test world"), World)) return false;
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    ON_SCOPE_EXIT { World->DestroyWorld(false); GEngine->DestroyWorldContext(World); };
+    auto* Manager = World->SpawnActor<AWowWorldManager>();
+    auto* Tile = World->SpawnActor<AWowTerrainTile>();
+    Manager->bStreamingEnabled = true;
+    Manager->WdtData = MakeUnique<FWdtData>();
+    Manager->WdtData->bIsValid = true;
+    Manager->WdtData->TileExists[32][32] = true;
+    Manager->LoadedTiles.Add(Manager->TileKey(32, 32), Tile);
+
+    const FVector Origin(32.5f * FWowCoordinate::TILE_SIZE, 100, 32.5f * FWowCoordinate::TILE_SIZE);
+    const FVector Eye = FWowCoordinate::AdtToUE(Origin.X, Origin.Y, Origin.Z);
+    const FVector AdjacentEye = Eye + FVector(0, 4.5 * FWowCoordinate::SCALE, 0);
+    Tile->DoodadPaths = {Fence, TEXT("World\\WowSkyTestUnknownM2.m2")};
+    const auto AddJob = [&](int32 NameIndex, const FVector& Position)
+    {
+        auto& Placement = Tile->PendingDoodads.Emplace_GetRef().Emplace_GetRef();
+        Placement.NameIndex = NameIndex;
+        Placement.Position = Position;
+        Placement.Scale = 2048;
+    };
+    AddJob(0, Origin + FVector(65, 5, 0));
+    AddJob(0, Origin + FVector(4.5, 5, 0));
+    WowSkyGeometry::FSample Sample;
+    TestTrue(TEXT("Known pending instances away from the column do not prevent the sky"),
+        Tile->HasPendingDoodads() && Sample.Evaluate(*Manager, Eye) == E::Ready);
+    TestTrue(TEXT("The next eye stays inside the cache region but waits for a scaled M2 above it"),
+        Sample.Evaluate(*Manager, AdjacentEye) == E::Doodads);
+    AddJob(1, Origin + FVector(150, 5, 0));
+    TestTrue(TEXT("Even a far origin stays pending without source collision extents"),
+        Sample.Evaluate(*Manager, Eye) == E::Doodads);
+
+    // Advance the queue while retaining the same camera and cached region.
+    Tile->PendingDoodads.Pop();
+    Tile->PendingDoodads.Pop();
+    TestTrue(TEXT("The removed jobs no longer block a fixed eye"),
+        Sample.Evaluate(*Manager, AdjacentEye) == E::Ready);
+
+    const auto AddCook = [&](const FVector& Center)
+    {
+        auto* Component = NewObject<UProceduralMeshComponent>(Tile);
+        Component->SetupAttachment(Tile->GetRootComponent());
+        Component->bUseAsyncCooking = false;
+        Component->bUseComplexAsSimpleCollision = true;
+        Component->GetBodySetup()->bDoubleSidedGeometry = true;
+        Component->SetCollisionObjectType(ECC_WorldStatic);
+        Component->SetCollisionResponseToAllChannels(ECR_Block);
+        Component->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+        Component->RegisterComponent();
+        Component->CreateMeshSection(0, {Center + FVector(-200, -200, 0), Center + FVector(200, -200, 0),
+            Center + FVector(0, 200, 0)}, {0, 2, 1}, {}, {}, {}, {}, true);
+        // Keep the triangle and bounds, withhold the query body deterministically.
+        Component->DestroyPhysicsState();
+        return Component;
+    };
+    AddCook(Eye + FVector(0, 6500, 500));
+    auto* LocalCook = AddCook(AdjacentEye + FVector(0, 0, 500));
+    Tile->PendingDoodads.Pop();
+    TestTrue(TEXT("The newly queued collision bodies are unresolved"), !FWowWorldCollision::IsReady(Tile));
+    TestTrue(TEXT("An unfinished cook outside the column does not prevent the sky"),
+        Sample.Evaluate(*Manager, Eye) == E::Ready);
+    TestTrue(TEXT("An unfinished cook intersecting the new column still prevents the sky"),
+        Sample.Evaluate(*Manager, AdjacentEye) == E::TileCollision);
+    TestFalse(TEXT("The withheld physics body cannot already be traced"),
+        WowSkyGeometry::IsCoveredEye(*World, AdjacentEye, 530));
+    LocalCook->RecreatePhysicsState();
+    TestTrue(TEXT("The actual roof trace prevents sky publication as soon as the body is installed"),
+        Sample.Evaluate(*Manager, AdjacentEye) == E::Ready &&
+        WowSkyGeometry::IsCoveredEye(*World, AdjacentEye, 530));
     return true;
 }
 
