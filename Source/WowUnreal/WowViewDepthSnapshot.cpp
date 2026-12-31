@@ -1,6 +1,7 @@
 #include "WowViewDepthSnapshot.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -130,7 +131,7 @@ void AddWmoPropEvidence(FJsonObject& Report, const UPrimitiveComponent& Componen
 }
 
 TSharedPtr<FJsonObject> FWowViewDepthSnapshot::Capture(AWowGameplayController& Controller, const FVector2D& Pointer,
-    const TMap<const AActor*, FString>& Entities, bool bCompareLighting)
+    const TMap<const AActor*, FString>& Entities, bool bCompareLighting, bool bApplyCameraOcclusion)
 {
     const float ProbeDepth = bCompareLighting ? 15000.f : NearbyDepth;
     auto* World = Controller.GetWorld();
@@ -191,6 +192,15 @@ TSharedPtr<FJsonObject> FWowViewDepthSnapshot::Capture(AWowGameplayController& C
     }
 
     TMap<FName, TArray<UPrimitiveComponent*>> Groups;
+    TArray<UPrimitiveComponent*> CameraHiddenMeshes;
+    const auto* CameraHiddenActor = Controller.GetCameraOccludingPlayer();
+    const auto* CameraHiddenSelection = Controller.CameraOccludingSelection.Get();
+    if (CameraHiddenActor && CameraHiddenSelection)
+    {
+        const FVector Extent = CameraHiddenSelection->GetUnscaledBoxExtent();
+        Report->SetBoolField(TEXT("cameraEyeInsideSelection"), FBox(-Extent, Extent).IsInside(
+            CameraHiddenSelection->GetComponentTransform().InverseTransformPosition(Projection.ViewOrigin)));
+    }
     TArray<TSharedPtr<FJsonValue>> FogRows;
     for (TActorIterator<AActor> It(World); It; ++It)
     {
@@ -210,11 +220,21 @@ TSharedPtr<FJsonObject> FWowViewDepthSnapshot::Capture(AWowGameplayController& C
         for (auto* Component : Components)
         {
             if (!Component->IsRegistered() || !Component->IsVisible() || Component->bHiddenInGame) continue;
+            if (*It == CameraHiddenActor && Controller.IsCameraOccludingPlayerMesh(*Component))
+            {
+                CameraHiddenMeshes.Add(Component);
+                if (bApplyCameraOcclusion) continue;
+            }
             if (Component->Bounds.GetBox().ComputeSquaredDistanceToPoint(View.Location) > FMath::Square(ProbeDepth)) continue;
             Groups.FindOrAdd(Category(*Component, **It, Controller.GetPawn(), Entities)).Add(Component);
         }
     }
     Report->SetArrayField(TEXT("fog"), FogRows);
+    Report->SetBoolField(TEXT("cameraOccluderApplied"), bApplyCameraOcclusion && !CameraHiddenMeshes.IsEmpty());
+    TArray<TSharedPtr<FJsonValue>> CameraHiddenParts;
+    for (const auto* Component : CameraHiddenMeshes)
+        CameraHiddenParts.Add(MakeShared<FJsonValueString>(Describe(Component, Entities)));
+    Report->SetArrayField(TEXT("cameraHiddenParts"), CameraHiddenParts);
 
     const int32 TargetWidth = FMath::Min(ViewRect.Width(), 640);
     const int32 TargetHeight = FMath::Max(1, FMath::RoundToInt(ViewRect.Height() * (double(TargetWidth) / ViewRect.Width())));
@@ -231,6 +251,8 @@ TSharedPtr<FJsonObject> FWowViewDepthSnapshot::Capture(AWowGameplayController& C
     Capture->FOVAngle = View.FOV;
     Capture->bCaptureEveryFrame = false;
     Capture->bCaptureOnMovement = false;
+    if (bApplyCameraOcclusion)
+        for (auto* Component : CameraHiddenMeshes) Capture->HideComponent(Component);
     Capture->bUseCustomProjectionMatrix = true;
     Capture->CustomProjectionMatrix = Projection.ProjectionMatrix;
     Capture->bOverride_CustomNearClippingPlane = true;

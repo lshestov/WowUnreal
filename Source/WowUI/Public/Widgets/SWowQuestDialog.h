@@ -119,7 +119,8 @@ private:
     FReply OnContinueClicked();
     FReply OnDeclineClicked();
     FReply OnCompleteClicked();
-    FReply OnRewardItemClicked(int32 RewardIndex);
+    FReply OnRewardItemClicked(EItemGroup Group, int32 Index, uint32 ItemId);
+    FReply OnRewardSpellClicked(uint32 SpellId);
 
     TStrongObjectPtr<UWowTextBlock> OfferGradient;
     TSharedPtr<class SOverlay> OfferDescriptionLayer;

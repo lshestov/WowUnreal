@@ -3804,7 +3804,7 @@ TArray<int64, TInlineAllocator<4>> FWowFrameManager::GetVisibleDynamicItemToolti
 {
     TArray<int64, TInlineAllocator<4>> Handles;
     for (const auto& Entry : TooltipStates)
-        if ((Entry.Value.TimedItemGuid || Entry.Value.PendingProfessionItem || Entry.Value.PendingHyperlinkAttributes ||
+        if ((Entry.Value.TimedItemGuid || Entry.Value.bPendingQuestItem || Entry.Value.PendingProfessionItem || Entry.Value.PendingHyperlinkAttributes ||
             Entry.Value.IndexedItem || !Entry.Value.PendingSetMembers.IsEmpty()) && IsFrameVisible(Entry.Key))
             Handles.Add(Entry.Key);
     return Handles;

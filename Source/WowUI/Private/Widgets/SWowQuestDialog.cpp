@@ -36,6 +36,24 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowQuestDialog, Log, All);
 
+namespace
+{
+// A non-focusable button can still transfer focus to a parent viewport on press.
+// The stock modified-click handler needs the current edit box until mouse-up.
+class SWowQuestLinkButton final : public SButton
+{
+public:
+    virtual FReply OnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override
+    {
+        const auto Focus = FSlateApplication::Get().GetUserFocusedWidget(Event.GetUserIndex());
+        FReply Reply = SButton::OnMouseButtonDown(Geometry, Event);
+        if (Reply.IsEventHandled() && Focus.IsValid())
+            Reply.SetUserFocus(Focus.ToSharedRef(), EFocusCause::Mouse);
+        return Reply;
+    }
+};
+}
+
 static FSlateFontInfo WithQuestTracking(FSlateFontInfo Font)
 {
     // The original client rounds unhinted glyph advances upwards. Slate's
@@ -348,13 +366,13 @@ TSharedRef<SWidget> SWowQuestDialog::ItemButton(const FWowQuestRewardItem& Item,
             [SNew(SBox).HAlign(HAlign_Right).VAlign(VAlign_Bottom)
                 [SNew(STextBlock).Tag(ItemTag(TEXT("Count"))).TextStyle(&StackNumber).Text(FText::AsNumber(Item.Count))]];
 
-    if (Group == EItemGroup::Choice)
+    if (Group == EItemGroup::Choice && bIsRewardDialog)
     {
         Canvas->AddSlot().Alignment(FVector2D::ZeroVector).Offset(FMargin(-8,-7,256,64))
             [SNew(SImage).Tag(ItemTag(TEXT("Selected"))).Image(&SelectedItemHighlight).Visibility_Lambda([this, Index]
                 { return SelectedRewardChoice == Index ? EVisibility::HitTestInvisible : EVisibility::Hidden; })];
     }
-    const auto Button = SNew(SButton).Tag(ItemTag(TEXT(""))).ButtonStyle(&ItemStyle).ContentPadding(FMargin(0))
+    const auto Button = SNew(SWowQuestLinkButton).Tag(ItemTag(TEXT(""))).IsFocusable(false).ButtonStyle(&ItemStyle).ContentPadding(FMargin(0))
         .HAlign(HAlign_Fill).VAlign(VAlign_Fill)[Canvas];
     const TWeakPtr<SButton> Weak = Button;
     Button->SetOnHovered(FSimpleDelegate::CreateLambda([this,Weak,Id = Item.ItemId]
@@ -363,8 +381,7 @@ TSharedRef<SWidget> SWowQuestDialog::ItemButton(const FWowQuestRewardItem& Item,
         if (Card && ItemUI.IsValid()) WowQuestItemTooltip::Show(*ItemUI.Get(),Id,Card->GetCachedGeometry());
     }));
     Button->SetOnUnhovered(FSimpleDelegate::CreateLambda([this] { if (ItemUI.IsValid()) WowQuestItemTooltip::Hide(*ItemUI.Get()); }));
-    if (Group == EItemGroup::Choice)
-        Button->SetOnClicked(FOnClicked::CreateSP(this,&SWowQuestDialog::OnRewardItemClicked,Index));
+    Button->SetOnClicked(FOnClicked::CreateSP(this, &SWowQuestDialog::OnRewardItemClicked, Group, Index, Item.ItemId));
     return SNew(SBox).WidthOverride(147).HeightOverride(41)[Button];
 }
 
@@ -875,7 +892,7 @@ void SWowQuestDialog::RefreshContent()
             const FString ChooseText = bIsRewardDialog ? Label(TEXT("REWARD_CHOOSE"),TEXT("Choose your reward:")) :
                 Label(TEXT("REWARD_CHOICES"),TEXT("You will be able to choose one of these rewards:"));
             AddParagraph(ChooseText,BodyText,5);
-            AddItemGrid(CurrentQuest.ChoiceRewards,bIsRewardDialog ? EItemGroup::Choice : EItemGroup::Fixed,2,5);
+            AddItemGrid(CurrentQuest.ChoiceRewards,EItemGroup::Choice,2,5);
         }
         if (bHasSpell)
         {
@@ -890,13 +907,14 @@ void SWowQuestDialog::RefreshContent()
             Card->AddSlot().Alignment(FVector2D::ZeroVector).Offset(FMargin(29,-12.5f,128,64))[SNew(SImage).Image(&ItemNameFrame)];
             Card->AddSlot().Alignment(FVector2D::ZeroVector).Offset(FMargin(46,1.5f,90,36))
                 [SNew(SBox).VAlign(VAlign_Center)[WrappedText(Spell.Name, CaptionText, 90.f)]];
-            const auto Button = SNew(SButton).Tag(TEXT("QuestRewardSpell")).ButtonStyle(&ItemStyle).ContentPadding(0)[Card];
+            const auto Button = SNew(SWowQuestLinkButton).Tag(TEXT("QuestRewardSpell")).IsFocusable(false).ButtonStyle(&ItemStyle).ContentPadding(0)[Card];
             const TWeakPtr<SButton> Weak = Button;
             Button->SetOnHovered(FSimpleDelegate::CreateLambda([this, Weak, Id=CurrentQuest.DisplaySpell]
             {
                 if (const auto Widget = Weak.Pin(); Widget && ItemUI.IsValid()) WowQuestItemTooltip::ShowSpell(*ItemUI.Get(), Id, Widget->GetCachedGeometry());
             }));
             Button->SetOnUnhovered(FSimpleDelegate::CreateLambda([this] { if (ItemUI.IsValid()) WowQuestItemTooltip::Hide(*ItemUI.Get()); }));
+            Button->SetOnClicked(FOnClicked::CreateSP(this, &SWowQuestDialog::OnRewardSpellClicked, CurrentQuest.DisplaySpell));
             ContentArea->AddSlot().HAlign(HAlign_Left).Padding(2,5,0,0)
                 [SNew(SBox).WidthOverride(147).HeightOverride(41)[Button]];
         }
@@ -1063,8 +1081,25 @@ void SWowQuestDialog::SubmitConfirmedQuest(EQuestConfirmationAction Action, uint
         OnQuestAccept.ExecuteIfBound(Giver, Quest);
 }
 
-FReply SWowQuestDialog::OnRewardItemClicked(int32 RewardIndex)
+FReply SWowQuestDialog::OnRewardItemClicked(EItemGroup Group, int32 Index, uint32 ItemId)
 {
-    if (!IsConfirming()) SelectedRewardChoice = RewardIndex;
+    if (IsConfirming()) return FReply::Handled();
+    const auto* Items = Group == EItemGroup::Required ?
+        (CurrentQuest.RequestedItems.IsSet() ? &CurrentQuest.RequestedItems->Items : nullptr) :
+        (Group == EItemGroup::Choice ? &CurrentQuest.ChoiceRewards : &CurrentQuest.RewardItems);
+    if (!Items || !Items->IsValidIndex(Index) || (*Items)[Index].ItemId != ItemId) return FReply::Handled();
+
+    const char* ItemType = Group == EItemGroup::Required ? "required" : Group == EItemGroup::Choice ? "choice" : "reward";
+    auto* VM = ItemUI.IsValid() ? ItemUI->GetLuaVM() : nullptr;
+    const bool bModified = VM && WowLuaApi::HandleQuestDialogModifiedClick(VM->GetState(), ItemType, Index + 1, ItemId);
+    if (!bModified && Group == EItemGroup::Choice && bIsRewardDialog) SelectedRewardChoice = Index;
+    return FReply::Handled();
+}
+
+FReply SWowQuestDialog::OnRewardSpellClicked(uint32 SpellId)
+{
+    if (!IsConfirming() && CurrentQuest.DisplaySpell == SpellId)
+        if (auto* VM = ItemUI.IsValid() ? ItemUI->GetLuaVM() : nullptr)
+            WowLuaApi::HandleQuestDialogModifiedClick(VM->GetState(), nullptr, 0, SpellId);
     return FReply::Handled();
 }

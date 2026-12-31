@@ -304,9 +304,18 @@ void AWowGameplayController::UpdateHiddenComponents(const FVector& ViewLocation,
 {
     Super::UpdateHiddenComponents(ViewLocation, HiddenComponents);
     const APawn* ViewPawn = GetPawn();
-    if (!ViewPawn || GetViewTarget() != ViewPawn) return;
+    if (!ViewPawn || GetViewTarget() != ViewPawn)
+    {
+        CameraOccludingSelection.Reset();
+        return;
+    }
     if (const auto* Movement = Cast<UWowPlayerMovementComponent>(ViewPawn->GetMovementComponent()))
         Movement->HideOccupiedObjects(HiddenComponents);
+
+    if (CanHideCameraOccludingPlayer())
+        HideCameraOccludingPlayer(ViewLocation, HiddenComponents);
+    else
+        CameraOccludingSelection.Reset();
 }
 
 void UWowPlayerMovementComponent::HideOccupiedObjects(TSet<FPrimitiveComponentId>& HiddenComponents) const

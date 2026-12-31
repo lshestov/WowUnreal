@@ -396,6 +396,7 @@ namespace WowLuaApi
     int SetQuestItemTooltip(lua_State* L, int64 Handle, bool bQuestLog);
     bool ShowQuestHyperlinkTooltip(lua_State* L, int64 Handle, uint32 QuestId);
     int SetQuestRewardSpellTooltip(lua_State* L, int64 Handle, bool bQuestLog);
+    bool HandleQuestDialogModifiedClick(lua_State* L, const char* ItemType, int32 Index, uint32 ExpectedId);
     int PushItemUseRange(lua_State* L, uint32 SpellId, int32 TargetArgument);
     int SetHyperlinkTooltip(lua_State* L);
     void ShowQuestItemTooltip(lua_State* L, int64 Handle, uint32 ItemId);

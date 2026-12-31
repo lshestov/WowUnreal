@@ -2279,7 +2279,7 @@ struct FWowGameplayProbe
                 for (auto Widget=Found; Widget.IsValid(); Widget=Widget->GetParentWidget())
                 {
                     Enabled &= Widget->IsEnabled();
-                    InButton |= Widget->GetType()==TEXT("SButton");
+                    InButton |= Widget->GetType()==TEXT("SButton") || Widget->GetType()==TEXT("SWowQuestLinkButton");
                 }
                 if (!InButton || Enabled != ExpectedEnabled) return false;
             }
@@ -2308,7 +2308,7 @@ struct FWowGameplayProbe
         }
 
         const auto Button = FindVisibleWidget(Dialog.ToSharedRef(), [&](SWidget& Widget) {
-            return Widget.GetType() == TEXT("SButton") && Widget.IsEnabled() &&
+            return (Widget.GetType() == TEXT("SButton") || Widget.GetType() == TEXT("SWowQuestLinkButton")) && Widget.IsEnabled() &&
                 (Tag.IsEmpty() ? FindVisibleWidget(Widget.AsShared(), MatchesText).IsValid() : Widget.GetTag() == FName(*Tag));
         });
         if (!Button || Button->GetCachedGeometry().GetLocalSize().GetMin() < 1) return false;
@@ -6081,15 +6081,35 @@ struct FWowGameplayProbe
                 Pointer = FVector2D(FMath::Clamp(X, 0., 1.) * Width, FMath::Clamp(Y, 0., 1.) * Height);
             bool bCompareLighting = false;
             Step->TryGetBoolField(TEXT("compareLighting"), bCompareLighting);
+            bool bApplyCameraOcclusion = false;
+            Step->TryGetBoolField(TEXT("applyCameraOcclusion"), bApplyCameraOcclusion);
             TMap<const AActor*, FString> Entities;
             for (const auto& Pair : C.SpawnedEntityActors)
                 if (const auto* Entity = Handler.EntityManager.Find(Pair.Key); Entity && IsValid(Pair.Value))
                     Entities.Add(Pair.Value.Get(), FString::Printf(TEXT("guid=%llu entry=%u"), Pair.Key, Entity->Entry));
-            if (const auto Report = FWowViewDepthSnapshot::Capture(C, Pointer, Entities, bCompareLighting))
+            if (const auto Report = FWowViewDepthSnapshot::Capture(C, Pointer, Entities, bCompareLighting, bApplyCameraOcclusion))
             {
+                const uint64 PickedGuid = C.GetWorldUnitAtScreen(Pointer.X, Pointer.Y);
+                const auto* Picked = Handler.EntityManager.Find(PickedGuid);
+                const uint32 PickedEntry = Picked ? Picked->Entry : 0;
+                Report->SetStringField(TEXT("pickedGuid"), LexToString(PickedGuid));
+                Report->SetNumberField(TEXT("pickedEntry"), PickedEntry);
                 FString Text;
                 FJsonSerializer::Serialize(Report.ToSharedRef(), TJsonWriterFactory<>::Create(&Text));
                 Done = FFileHelper::SaveStringToFile(Text, *(Output / (Step->GetStringField(TEXT("name")) + TEXT(".json"))));
+                const bool bObservedOccluder = !Report->GetArrayField(TEXT("cameraHiddenParts")).IsEmpty();
+                bool bExpectedOccluder = false;
+                double MinimumDepth = 0., ExpectedEntry = 0.;
+                if ((Step->TryGetBoolField(TEXT("expectCameraOccluder"), bExpectedOccluder) &&
+                        bExpectedOccluder != bObservedOccluder)
+                    || (Step->TryGetNumberField(TEXT("minimumDepthCm"), MinimumDepth) &&
+                        Report->GetNumberField(TEXT("sceneDepthCm")) < MinimumDepth)
+                    || (Step->TryGetNumberField(TEXT("expectPickEntry"), ExpectedEntry) && PickedEntry != ExpectedEntry))
+                {
+                    Failure = FString::Printf(TEXT("Camera visibility or world pick differs from %s"), *Step->GetStringField(TEXT("name")));
+                    Finish(C, false);
+                    return;
+                }
             }
         }
 #if !UE_BUILD_SHIPPING

@@ -1,0 +1,42 @@
+{
+  "description": "Cast Hand of Protection rank one from the Paladin action bar, verify the masked aura model writes scene depth against the ground, then remove the aura from its native buff button.",
+  "qaRace": 1,
+  "qaClass": 2,
+  "qaLevel": 40,
+  "qaGm": false,
+  "qaSpells": [1022],
+  "qaSpawnEntry": 240,
+  "qaSpawnGuid": 80334,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": 4,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {"name":"one-paladin-cast","phase":"hand-of-protection-cast","direction":"tx","opcode":"012E","minCount":1,"maxCount":1},
+    {"name":"server-spell-go","phase":"hand-of-protection-cast","direction":"rx","opcode":"0132","minCount":1},
+    {"name":"server-applies-aura","phase":"hand-of-protection-cast","direction":"rx","opcode":"0496","minCount":1},
+    {"name":"one-buff-icon-cancel","phase":"hand-of-protection-cancel","direction":"tx","opcode":"0136","minCount":1,"maxCount":1,"minBytes":4,"maxBytes":4},
+    {"name":"server-removes-aura","phase":"hand-of-protection-cancel","direction":"rx","opcode":"0496","minCount":1},
+    {"name":"no-second-paladin-cast","phase":"hand-of-protection-cancel","direction":"tx","opcode":"012E","minCount":0,"maxCount":0}
+  ],
+  "steps": [
+    {"op":"wait_world","map":0,"timeout":140},
+    {"op":"wait_floor","timeout":75},
+    {"op":"time","minutes":720},
+    {"op":"set_camera_pitch","pitch":-35},
+    {"op":"lua_wait","condition":"(UnitName('player') or ''):match('^Uiq[a-z]+$') and select(2, UnitClass('player')) == 'PALADIN' and IsSpellKnown(1022) and FindSpellBookSlotByID(1022) and not UnitIsDeadOrGhost('player') and not UnitAffectingCombat('player')","timeout":15},
+    {"op":"lua","code":"function QAHopBuff() for index=1,40 do if select(11,UnitBuff('player',index))==1022 then return index end end end\nassert(not QAHopBuff() and GetActionBarPage()==1 and ActionButton12.action==12)\nlocal spell=assert(FindSpellBookSlotByID(1022)); ClearCursor(); PickupSpell(spell,'spell'); assert(CursorHasSpell()); PlaceAction(12); ClearCursor()\nlocal kind,id=GetActionInfo(12); assert(kind=='spell' and id==1022 and ActionButton12:IsVisible()); TargetUnit('player'); assert(UnitIsUnit('target','player'))"},
+    {"op":"wait_no_spell_effect","spell":1022,"phase":"aura","label":"hand-of-protection-before-cast","timeout":5},
+    {"op":"capture","name":"01-hand-of-protection-before","timeout":8},
+    {"op":"lua","code":"print('QA_MOVE hand-of-protection-cast')"},
+    {"op":"click_frame","name":"ActionButton12","nativeMouse":true,"label":"cast-hand-of-protection","timeout":5},
+    {"op":"lua_wait","condition":"QAHopBuff() and _G['BuffButton'..QAHopBuff()] and _G['BuffButton'..QAHopBuff()]:IsVisible()","timeout":4},
+    {"op":"inspect_spell_depth","unit":"player","spell":1022,"model":"BlessingofProtection_Base.m2","geometryPasses":6,"minVisibleDepthPixels":12,"label":"hand-of-protection-cutout-depth","timeout":4},
+    {"op":"capture","name":"02-hand-of-protection-active","timeout":5},
+    {"op":"lua","code":"local i=assert(QAHopBuff()); local b=assert(_G['BuffButton'..i]); assert(b:IsVisible() and b:GetID()==i); QAHopBuffButton=b:GetName(); print('QA_MOVE hand-of-protection-cancel')"},
+    {"op":"click_frame","nameFromGlobal":"QAHopBuffButton","button":"RightButton","nativeMouse":true,"label":"cancel-hand-of-protection","timeout":4},
+    {"op":"lua_wait","condition":"not QAHopBuff()","timeout":6},
+    {"op":"wait_no_spell_effect","spell":1022,"phase":"aura","label":"hand-of-protection-after-cancel","timeout":6},
+    {"op":"capture","name":"03-hand-of-protection-removed","timeout":8}
+  ]
+}

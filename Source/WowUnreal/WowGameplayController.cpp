@@ -2939,15 +2939,17 @@ uint64 AWowGameplayController::GetWorldUnitAtScreen(float MouseX, float MouseY) 
 {
 	FVector Origin, Direction;
 	if (!DeprojectScreenPositionToWorld(MouseX, MouseY, Origin, Direction)) return 0;
-	return TraceWorldUnit(Origin, Origin + Direction * 1000000.0);
+    return TraceWorldUnit(Origin, Origin + Direction * 1000000.0, GetSelectionToIgnoreForCameraPick());
 }
 
-uint64 AWowGameplayController::TraceWorldUnit(const FVector& Start, const FVector& End) const
+uint64 AWowGameplayController::TraceWorldUnit(const FVector& Start, const FVector& End,
+    const UBoxComponent* IgnoredCameraSelection) const
 {
 	// Movement passes through units. The visibility channel sees both their
 	// selection shapes and the nearest occluding wall or terrain in one query.
 	FHitResult Hit;
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(WowPickUnit), false, GetPawn());
+    if (IgnoredCameraSelection) Query.AddIgnoredComponent(IgnoredCameraSelection);
     if (!GetWorld()) return 0;
     if (const uint64 PosedGuid = TracePosedGameObjects(Start, End, Query, Hit)) return PosedGuid;
 	if (Hit.bBlockingHit && Hit.GetComponent() && (Hit.GetComponent()->GetCollisionObjectType() == ECC_Pawn
@@ -3284,6 +3286,7 @@ void AWowGameplayController::InstallEntityModel(const FWowEntity& Entity, AActor
 			if (!Bounds.IsValid) Bounds = Body->GetLocalBounds().GetBox();
 
 			auto* Selection = NewObject<UBoxComponent>(SpawnedActor, TEXT("UnitSelection"));
+            if (Entity.IsPlayer()) Selection->ComponentTags.Add(TEXT("WowRemotePlayerSelection"));
 			Selection->SetupAttachment(Body);
 			Selection->SetBoxExtent(Bounds.GetExtent());
 			Selection->SetRelativeLocation(Bounds.GetCenter());

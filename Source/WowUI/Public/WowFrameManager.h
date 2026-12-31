@@ -83,6 +83,7 @@ struct FTooltipState
     uint64 TimedItemGuid = 0;
     int32 ItemDurationLine = INDEX_NONE;
     TOptional<FProfessionItemTooltipPreview> PendingProfessionItem;
+    bool bPendingQuestItem = false;
     // Set only while a linked item's template is missing. Short links have no attributes.
     TOptional<FString> PendingHyperlinkAttributes;
     TOptional<FIndexedItemTooltip> IndexedItem;
@@ -107,6 +108,7 @@ struct FTooltipState
         TimedItemGuid = 0;
         ItemDurationLine = INDEX_NONE;
         PendingProfessionItem.Reset();
+        bPendingQuestItem = false;
         PendingHyperlinkAttributes.Reset();
         IndexedItem.Reset();
         ItemDurationDisplaySeconds = 0;

@@ -1,16 +1,22 @@
 #include "WowPlayerCharacter.h"
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "CollisionQueryParams.h"
+#include "CollisionShape.h"
+#include "Components/BoxComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Coord/WowCoordinate.h"
+#include "Engine/OverlapResult.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "UObject/StrongObjectPtr.h"
 #include "WowCameraBoomComponent.h"
 #include "WowCameraOptions.h"
+#include "WowGameplayController.h"
 #include "WowM2SectionData.h"
 #include "WowPlayerMovementComponent.h"
 #include "WowRuntimeMeshMaterials.h"
@@ -36,10 +42,44 @@ UMaterial* GetCameraFadeMaterial()
     return Material.Get();
 }
 
-bool IsPlayerDisplayMesh(const UMeshComponent& Component, const USkeletalMeshComponent* Body)
+bool IsPlayerDisplayMesh(const UMeshComponent& Component, const UMeshComponent* Body)
 {
-    return &Component == Body || (Component.IsAttachedTo(Body) &&
-        (Component.IsA<USkeletalMeshComponent>() || Component.ComponentHasTag(TEXT("WowEquipment"))));
+    return Body && (&Component == Body || (Component.IsAttachedTo(Body) &&
+        (Component.IsA<USkeletalMeshComponent>() || Component.ComponentHasTag(TEXT("WowEquipment")))));
+}
+
+FVector CameraNearPlaneCenter(const FMinimalViewInfo& View, const FVector& Eye)
+{
+    if (View.ProjectionMode != ECameraProjectionMode::Perspective) return Eye;
+
+    // A model can enclose the center of the rendered near plane even
+    // when the eye is just outside its selection box.
+    const double NearClip = FMath::Clamp<double>(View.GetFinalPerspectiveNearClipPlane(), 0.,
+        NearClipYards * FWowCoordinate::SCALE);
+    return Eye + View.Rotation.Vector() * NearClip;
+}
+
+bool ContainsCamera(const UBoxComponent& Box, const FVector& Eye, const FVector& NearPlaneCenter)
+{
+    const FTransform& Transform = Box.GetComponentTransform();
+    const FVector Extent = Box.GetUnscaledBoxExtent();
+    const FBox LocalBox(-Extent, Extent);
+    return LocalBox.IsInside(Transform.InverseTransformPosition(Eye)) ||
+        LocalBox.IsInside(Transform.InverseTransformPosition(NearPlaneCenter));
+}
+
+UMeshComponent* CameraOccludingBody(const UBoxComponent* Selection, const FVector& Eye, const FVector& NearPlaneCenter)
+{
+    if (!IsValid(Selection) || !Selection->IsRegistered() || Selection->GetCollisionEnabled() == ECollisionEnabled::NoCollision ||
+        !Selection->ComponentHasTag(TEXT("WowRemotePlayerSelection")) || !ContainsCamera(*Selection, Eye, NearPlaneCenter))
+        return nullptr;
+    auto* Body = Cast<UMeshComponent>(Selection->GetAttachParent());
+    const auto* Actor = Selection->GetOwner();
+    if (!IsValid(Actor) || Actor->IsHidden() || !Actor->GetActorEnableCollision() || !Body ||
+        !Body->IsRegistered() || !Body->IsVisible() || Body->bHiddenInGame) return nullptr;
+    // Riders have a different render owner for their mount or vehicle.
+    const auto* Parent = Body->GetAttachParent();
+    return !Parent || Parent->GetOwner() == Actor ? Body : nullptr;
 }
 
 bool ShowCameraBackfaces(const UMeshComponent& Mesh, int32 Slot, bool bDefault)
@@ -153,7 +193,7 @@ FVector UWowCameraBoomComponent::LimitArmAgainstLiquid(const FVector& Pivot, con
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "GameFramework/PlayerState.h"
-#include "Components/BoxComponent.h"
+#include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
@@ -161,6 +201,168 @@ FVector UWowCameraBoomComponent::LimitArmAgainstLiquid(const FVector& Pivot, con
 #include "Misc/AutomationTest.h"
 #include "Formats/M2Types.h"
 #include "WowSkeletalMeshBuilder.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowCameraOccludingPlayer, "WowUnreal.Player.CameraOccludingPlayer",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FIdleWowCameraOccludingPlayer::RunTest(const FString&)
+{
+    auto* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+    if (!TestNotNull(TEXT("Test display mesh"), Cube)) return false;
+    auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+    if (!TestNotNull(TEXT("Test world"), World)) return false;
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    auto* Controller = World->SpawnActor<AWowGameplayController>();
+    auto* Player = World->SpawnActor<AWowPlayerCharacter>();
+    Controller->Possess(Player);
+    // This synthetic world has no local player login to spawn its camera manager.
+    if (!Controller->PlayerCameraManager)
+    {
+        if (auto* Camera = World->SpawnActor<APlayerCameraManager>())
+        {
+            Controller->PlayerCameraManager = Camera;
+            Camera->InitializeFor(Controller);
+        }
+    }
+    if (!TestNotNull(TEXT("Local player camera manager"), Controller->PlayerCameraManager.Get()))
+    {
+        World->DestroyWorld(false);
+        GEngine->DestroyWorldContext(World);
+        return false;
+    }
+    Controller->SetViewTarget(Player);
+    FMinimalViewInfo View;
+    View.Location = FVector::ZeroVector;
+    View.Rotation = FRotator::ZeroRotator;
+    View.PerspectiveNearClipPlane = 10.0f;
+    Controller->PlayerCameraManager->SetCameraCachePOV(View);
+
+    const auto AddUnit = [World, Cube, Controller](uint64 Guid, const FVector& Position, bool bRemotePlayer)
+    {
+        auto* Actor = World->SpawnActor<AActor>();
+        auto* Root = NewObject<USceneComponent>(Actor);
+        Actor->SetRootComponent(Root);
+        Root->RegisterComponent();
+        auto* Body = NewObject<UStaticMeshComponent>(Actor, TEXT("CharacterMesh"));
+        Body->SetupAttachment(Root);
+        Body->SetStaticMesh(Cube);
+        Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Body->RegisterComponent();
+        Actor->SetActorLocation(Position);
+        auto* Selection = NewObject<UBoxComponent>(Actor, TEXT("UnitSelection"));
+        Selection->SetupAttachment(Body);
+        Selection->SetBoxExtent(FVector(10, 20, 70));
+        Selection->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+        Selection->SetCollisionObjectType(ECC_Pawn);
+        Selection->SetCollisionResponseToAllChannels(ECR_Ignore);
+        Selection->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+        if (bRemotePlayer)
+        {
+            Selection->ComponentTags.Add(TEXT("WowRemotePlayerSelection"));
+            Controller->RemotePlayerModels.FindOrAdd(Guid);
+        }
+        Selection->RegisterComponent();
+        Controller->SpawnedEntityActors.Add(Guid, Actor);
+        return Body;
+    };
+    const auto Attach = [Cube](UStaticMeshComponent& Body, const TCHAR* Name, bool bEquipment)
+    {
+        auto* Mesh = NewObject<UStaticMeshComponent>(Body.GetOwner(), Name);
+        Mesh->SetStaticMesh(Cube);
+        Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Mesh->SetupAttachment(&Body);
+        if (bEquipment) Mesh->ComponentTags.Add(TEXT("WowEquipment"));
+        Mesh->RegisterComponent();
+        return Mesh;
+    };
+    constexpr uint64 NearGuid = 1, SideGuid = 2, TargetGuid = 3, FarGuid = 4;
+    auto* Near = AddUnit(NearGuid, FVector(3, 0, 0), true);
+    auto* Side = AddUnit(SideGuid, FVector(3, 45, 0), true);
+    auto* Target = AddUnit(TargetGuid, FVector(160, 0, 0), false);
+    auto* Far = AddUnit(FarGuid, FVector(200, 0, 0), true);
+    auto* Weapon = Attach(*Near, TEXT("Weapon"), true);
+    auto* OtherVisual = Attach(*Near, TEXT("OtherVisual"), false);
+    const auto SampleView = [&](const FVector& Eye = FVector::ZeroVector)
+    {
+        TSet<FPrimitiveComponentId> Hidden;
+        Controller->UpdateHiddenComponents(Eye, Hidden);
+        return Hidden;
+    };
+    const FVector Start(-15, 0, 0), End(300, 0, 0);
+    const auto Pick = [&]()
+    {
+        return Controller->TraceWorldUnit(Start, End, Controller->GetSelectionToIgnoreForCameraPick());
+    };
+    TestEqual(TEXT("The unchanged visibility trace hits the foreground player"), Controller->TraceWorldUnit(Start, End), NearGuid);
+    auto Hidden = SampleView();
+    TestTrue(TEXT("By default the viewport omits the enclosing body and equipment"),
+        Hidden.Num() == 2 && Hidden.Contains(Near->GetPrimitiveSceneId()) && Hidden.Contains(Weapon->GetPrimitiveSceneId()));
+    TestFalse(TEXT("The nearby side player stays visible"), Hidden.Contains(Side->GetPrimitiveSceneId()));
+    TestFalse(TEXT("The far player on the same axis stays visible"), Hidden.Contains(Far->GetPrimitiveSceneId()));
+    TestFalse(TEXT("An unrelated attachment stays visible"), Hidden.Contains(OtherVisual->GetPrimitiveSceneId()));
+    TestTrue(TEXT("The actor, equipment and physics remain available to other views"),
+        Near->IsVisible() && Weapon->IsVisible() && Near->GetOwner()->GetActorEnableCollision());
+    TestEqual(TEXT("The local click reaches the target behind the hidden player"), Pick(), TargetGuid);
+    TestEqual(TEXT("A trace outside cursor picking still hits the foreground player"),
+        Controller->TraceWorldUnit(Start, End), NearGuid);
+
+    auto* OtherCollision = NewObject<UBoxComponent>(Near->GetOwner());
+    OtherCollision->SetupAttachment(Near);
+    OtherCollision->SetRelativeLocation(FVector(30, 0, 0));
+    OtherCollision->SetBoxExtent(FVector(5, 10, 10));
+    OtherCollision->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+    OtherCollision->SetCollisionObjectType(ECC_WorldStatic);
+    OtherCollision->SetCollisionResponseToAllChannels(ECR_Ignore);
+    OtherCollision->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+    OtherCollision->RegisterComponent();
+    TestEqual(TEXT("Other collision on the same actor still blocks the click"), Pick(), uint64(0));
+    OtherCollision->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    OtherCollision->DestroyComponent();
+
+    TestTrue(TEXT("The rider mesh can be reparented to an external seat"),
+        Near->AttachToComponent(Side, FAttachmentTransformRules::KeepWorldTransform));
+    TestEqual(TEXT("The rider becomes hittable before another view update"), Pick(), NearGuid);
+    TestTrue(TEXT("The rider mesh can be restored to its original owner"),
+        Near->AttachToComponent(Near->GetOwner()->GetRootComponent(), FAttachmentTransformRules::KeepWorldTransform));
+    TestEqual(TEXT("The restored enclosing box can be skipped again"), Pick(), TargetGuid);
+
+    auto* Wall = World->SpawnActor<AActor>();
+    auto* Blocker = NewObject<UBoxComponent>(Wall);
+    Wall->SetRootComponent(Blocker);
+    Blocker->SetBoxExtent(FVector(10, 40, 70));
+    Blocker->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+    Blocker->SetCollisionObjectType(ECC_WorldStatic);
+    Blocker->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+    Blocker->RegisterComponent();
+    Wall->SetActorLocation(FVector(117, 0, 0));
+    TestEqual(TEXT("The local click still respects a wall"), Pick(), uint64(0));
+    Blocker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Wall->Destroy();
+
+    Weapon->DestroyComponent();
+    Weapon = Attach(*Near, TEXT("ReplacementWeapon"), true);
+    TestTrue(TEXT("Equipment replaced while the camera is inside is also omitted"),
+        SampleView().Contains(Weapon->GetPrimitiveSceneId()));
+    Near->GetOwner()->SetActorLocation(FVector(15, 0, 0));
+    TestTrue(TEXT("A body intersecting the center of the near plane still obstructs the camera"),
+        SampleView().Contains(Near->GetPrimitiveSceneId()));
+    Near->GetOwner()->SetActorLocation(FVector(20.25, 0, 0));
+    TestEqual(TEXT("The player is hittable after moving out before another view update"), Pick(), NearGuid);
+    TestTrue(TEXT("A body outside both points stays visible even within the broad-phase sphere"), SampleView().IsEmpty());
+    Near->GetOwner()->SetActorLocation(FVector(3, 0, 0));
+    TestEqual(TEXT("A pick does not look for a new occluder before the view update"), Pick(), NearGuid);
+    Near->GetOwner()->SetActorLocation(FVector::ZeroVector);
+    Near->GetOwner()->SetActorRotation(FRotator(0, 45, 0));
+    TestTrue(TEXT("A corner of the world AABB outside the oriented box stays visible"),
+        SampleView(FVector(20, 20, 0)).IsEmpty());
+    Near->GetOwner()->SetActorLocation(FVector(3, 45, 0));
+    Target->GetOwner()->SetActorLocation(FVector(3, 0, 0));
+    TestTrue(TEXT("An enclosing NPC stays visible"), SampleView().IsEmpty());
+
+    World->DestroyWorld(false);
+    GEngine->DestroyWorldContext(World);
+    return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIdleWowCameraFadePasses, "WowUnreal.Player.CameraFadePasses",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
@@ -354,6 +556,84 @@ bool FIdleWowMinimumCameraVisibility::RunTest(const FString&)
     return true;
 }
 #endif
+
+bool AWowGameplayController::CanHideCameraOccludingPlayer() const
+{
+    const APawn* ViewPawn = GetPawn();
+    return ViewPawn && GetViewTarget() == ViewPawn && !RemotePlayerModels.IsEmpty() &&
+        !BarberCameraPawn.IsValid() && !DrivenVehicleGuid && !ControlledUnitGuid;
+}
+
+const UBoxComponent* AWowGameplayController::GetSelectionToIgnoreForCameraPick() const
+{
+    const auto* Selection = CameraOccludingSelection.Get();
+    if (!Selection || !PlayerCameraManager || !CanHideCameraOccludingPlayer()) return nullptr;
+
+    // The box can move or change attachment between the view update and a cursor trace.
+    const auto& View = PlayerCameraManager->GetCameraCacheView();
+    if (View.Location.ContainsNaN()) return nullptr;
+    return CameraOccludingBody(Selection, View.Location, CameraNearPlaneCenter(View, View.Location)) ? Selection : nullptr;
+}
+
+const AActor* AWowGameplayController::GetCameraOccludingPlayer() const
+{
+    const auto* Selection = CameraOccludingSelection.Get();
+    return Selection && GetPawn() && GetViewTarget() == GetPawn() ? Selection->GetOwner() : nullptr;
+}
+
+bool AWowGameplayController::IsCameraOccludingPlayerMesh(const UMeshComponent& Mesh) const
+{
+    const auto* Selection = CameraOccludingSelection.Get();
+    return Selection && Mesh.GetOwner() == GetCameraOccludingPlayer() &&
+        IsPlayerDisplayMesh(Mesh, Cast<UMeshComponent>(Selection->GetAttachParent()));
+}
+
+void AWowGameplayController::HideCameraOccludingPlayer(const FVector& ViewLocation, TSet<FPrimitiveComponentId>& HiddenComponents)
+{
+    TRACE_CPUPROFILER_EVENT_SCOPE(WowCameraPlayerOcclusion);
+    const FVector NearPlaneCenter = PlayerCameraManager
+        ? CameraNearPlaneCenter(PlayerCameraManager->GetCameraCacheView(), ViewLocation)
+        : ViewLocation;
+
+    // Recheck the cached box at the current pose before asking Chaos. Misses
+    // cannot be cached because a remote player can walk into a stationary eye.
+    auto* Selection = CameraOccludingSelection.Get();
+    auto* Body = CameraOccludingBody(Selection, ViewLocation, NearPlaneCenter);
+    if (!Body)
+    {
+        Selection = nullptr;
+        auto* World = GetWorld();
+        if (World && !ViewLocation.ContainsNaN())
+        {
+            FCollisionQueryParams Query(SCENE_QUERY_STAT(WowCameraPlayerOcclusion), false, GetPawn());
+            Query.bSkipNarrowPhase = true;
+            TArray<FOverlapResult> Overlaps;
+            const FVector SearchCenter = (ViewLocation + NearPlaneCenter) * 0.5;
+            const float SearchRadius = static_cast<float>(FVector::Distance(ViewLocation, SearchCenter) + 1.);
+            World->OverlapMultiByObjectType(Overlaps, SearchCenter, FQuat::Identity, FCollisionObjectQueryParams(ECC_Pawn),
+                FCollisionShape::MakeSphere(SearchRadius), Query);
+            double Closest = TNumericLimits<double>::Max();
+            for (const FOverlapResult& Overlap : Overlaps)
+            {
+                auto* Candidate = Cast<UBoxComponent>(Overlap.GetComponent());
+                auto* CandidateBody = CameraOccludingBody(Candidate, ViewLocation, NearPlaneCenter);
+                if (!CandidateBody) continue;
+                const double Distance = FVector::DistSquared(ViewLocation, Candidate->GetComponentLocation());
+                if (Distance >= Closest) continue;
+                Closest = Distance;
+                Selection = Candidate;
+                Body = CandidateBody;
+            }
+        }
+    }
+    CameraOccludingSelection = Selection;
+    if (!Body) return;
+
+    TInlineComponentArray<UMeshComponent*> Meshes(Body->GetOwner());
+    for (const auto* Mesh : Meshes)
+        if (Mesh->IsRegistered() && IsPlayerDisplayMesh(*Mesh, Body))
+            HiddenComponents.Add(Mesh->GetPrimitiveSceneId());
+}
 
 void AWowPlayerCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {

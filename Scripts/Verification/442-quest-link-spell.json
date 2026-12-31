@@ -1,0 +1,197 @@
+{
+  "description": "Link Redemption 7328 from the real questgiver card before the separate reward transaction teaches it.",
+  "qaRace": 1,
+  "qaClass": 2,
+  "qaLevel": 12,
+  "qaGm": true,
+  "qaSpawnEntry": 6171,
+  "qaSpawnGuid": 39536,
+  "qaSpawnOffset": 4,
+  "qaSpawnStatic": true,
+  "qaVerifyQuestReward": 1788,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "spell-reward-from-realm",
+      "direction": "rx",
+      "opcode": "018D",
+      "minBytes": 125
+    },
+    {
+      "name": "spell-link-does-not-send-chat",
+      "direction": "tx",
+      "opcode": "0095",
+      "phase": "quest1788-spell",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "ordinary-reward-submit",
+      "direction": "tx",
+      "opcode": "018E",
+      "minBytes": 16,
+      "maxBytes": 16,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "quest-completion-receipt",
+      "direction": "rx",
+      "opcode": "0191",
+      "minBytes": 24,
+      "maxBytes": 24,
+      "minCount": 1,
+      "maxCount": 1
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "op": "lua",
+      "code": "ClearTarget(); assert(UnitName('player'):match('^Uiq') and not UnitExists('target')); assert(UnitLevel('player')==12); if IsSpellKnown(7328) then SendChatMessage('.unlearn 7328','SAY') end; SendChatMessage('.quest add 1788','SAY')"
+    },
+    {
+      "op": "wait_quest",
+      "id": 1788,
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "ClearTarget(); assert(UnitName('player'):match('^Uiq') and not UnitExists('target')); SendChatMessage('.quest complete 1788','SAY')"
+    },
+    {
+      "op": "select_entry",
+      "entry": 6171,
+      "timeout": 20
+    },
+    {
+      "op": "approach",
+      "range": 3.75,
+      "timeout": 20
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 12
+    },
+    {
+      "op": "quest",
+      "id": 1788,
+      "timeout": 12
+    },
+    {
+      "op": "wait_dialog",
+      "id": 1788,
+      "timeout": 12
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "You will learn:",
+      "timeout": 10
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Redemption",
+      "timeout": 10
+    },
+    {
+      "op": "dialog_button",
+      "tag": "QuestScrollDown",
+      "label": "quest1788-scroll-to-redemption",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 12
+    },
+    {
+      "op": "inspect_quest_dialog_scroll",
+      "label": "redemption-visible-at-end",
+      "minOffset": 1,
+      "atEnd": true,
+      "timeout": 8
+    },
+    {
+      "op": "dialog_button",
+      "tag": "QuestRewardSpell",
+      "click": false,
+      "timeout": 12,
+      "label": "hover-QuestRewardSpell"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() local name,_,id=GameTooltip:GetSpell(); return GameTooltip:IsVisible() and name=='Redemption' and id==7328 and not IsSpellKnown(7328) end)()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QAQuestLinkExpected='|cff71d5ff|Hspell:7328|h[Redemption]|h|r'; ChatEdit_ActivateChat(ChatFrame1EditBox); ChatFrame1EditBox:SetText(''); assert(ChatEdit_GetActiveWindow()==ChatFrame1EditBox and ChatFrame1EditBox:HasFocus() and GetModifiedClick('CHATLINK')=='SHIFT-BUTTON1'); print('QA_MOVE quest1788-spell')"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsShiftKeyDown() and ChatEdit_GetActiveWindow()==ChatFrame1EditBox and ChatFrame1EditBox:HasFocus()",
+      "timeout": 5
+    },
+    {
+      "op": "dialog_button",
+      "tag": "QuestRewardSpell",
+      "label": "quest1788-spell",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 12
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not IsShiftKeyDown() and ChatEdit_GetActiveWindow()==ChatFrame1EditBox and ChatFrame1EditBox:HasFocus() and ChatFrame1EditBox:GetText()==' '..QAQuestLinkExpected and GetQuestSpellLink()==QAQuestLinkExpected",
+      "timeout": 8
+    },
+    {
+      "op": "capture",
+      "name": "01-redemption-link-before-learning"
+    },
+    {
+      "op": "lua",
+      "code": "ChatEdit_DeactivateChat(ChatFrame1EditBox); assert(not ChatEdit_GetActiveWindow())"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not IsSpellKnown(7328))"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Complete Quest",
+      "label": "quest1788-earn-redemption",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 12
+    },
+    {
+      "op": "wait_quest_removed",
+      "id": 1788,
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsSpellKnown(7328) and not GetQuestSpellLink()",
+      "timeout": 15
+    }
+  ]
+}

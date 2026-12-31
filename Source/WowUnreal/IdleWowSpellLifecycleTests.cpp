@@ -12,13 +12,22 @@
 #include "WowCharacterBuilder.h"
 #include "WowAssetCache.h"
 #include "Engine/Engine.h"
+#include "Engine/Texture2D.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
+#include "Components/SceneCaptureComponent2D.h"
+#include "MaterialShaderPrecompileMode.h"
+#include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Math/PerspectiveMatrix.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/ScopeExit.h"
 #include "ProceduralMeshComponent.h"
+#include "RenderingThread.h"
+#include "RHIGlobals.h"
+#include "UnrealClient.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 namespace
@@ -332,6 +341,236 @@ bool FWowPersistentSpellDepthTest::RunTest(const FString&)
         const auto& SourceEmitter = Fire->ParticleEmitters[Sprite->ActiveEmitters[Index]];
         const EBlendMode Blend = SourceEmitter.BlendMode == 2 ? BLEND_Translucent : BLEND_Additive;
         TestEqual(TEXT("Each particle keeps its existing blend parent"), Sprite->Materials[Index]->GetBlendMode(), Blend);
+    }
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWowPersistentSpellAlphaKeyTest, "WowUnreal.Gameplay.PersistentSpellAlphaKey",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FWowPersistentSpellAlphaKeyTest::RunTest(const FString&)
+{
+    FString DataPath;
+    FMpqManager Mpq;
+    if (!TestTrue(TEXT("Open the local 12340 assets"),
+        FParse::Value(FCommandLine::Get(), TEXT("wowdata="), DataPath) && Mpq.Initialize(DataPath))) return false;
+    const auto Model = FWowDoodadManager::GetOrParseM2(TEXT("Spells\\BlessingofProtection_Base.m2"), &Mpq);
+    constexpr int32 KeyPass = 4;
+    if (!TestTrue(TEXT("Hand of Protection has its original alpha-key batch"), Model &&
+        Model->RenderPasses.IsValidIndex(KeyPass) && Model->RenderPasses[KeyPass].BlendMode == 1)) return false;
+
+    FWowAssetCache Cache;
+    auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+    if (!TestNotNull(TEXT("Test world"), World)) return false;
+    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+    ON_SCOPE_EXIT { World->DestroyWorld(false); GEngine->DestroyWorldContext(World); };
+
+    auto* Actor = World->SpawnActor<AActor>();
+    if (!TestNotNull(TEXT("Test spell target"), Actor)) return false;
+    Actor->SetRootComponent(NewObject<USceneComponent>(Actor));
+    Actor->GetRootComponent()->RegisterComponent();
+    auto* Effect = NewObject<UWowM2EmitterComponent>(Actor);
+    Actor->AddInstanceComponent(Effect);
+    Effect->SetupAttachment(Actor->GetRootComponent());
+    Effect->ConfigureSpellOpaqueDepth();
+    Effect->RegisterComponent();
+    if (!TestTrue(TEXT("The real state model initializes"), Effect->Initialize(Model, &Mpq, &Cache, 10.f))) return false;
+    const int32 RenderedPass = Effect->GeometryPasses.IndexOfByKey(KeyPass);
+    if (!TestTrue(TEXT("The alpha-key batch is rendered"), RenderedPass != INDEX_NONE && Effect->Mesh)) return false;
+    const int32 Section = Effect->GetEmitterCount() + RenderedPass;
+    auto* Full = Effect->Mesh->GetMaterial(Section);
+    auto* FullParent = Full ? Full->GetMaterial() : nullptr;
+    if (!TestTrue(TEXT("Full alpha uses the cookable depth-writing 224/255 mask"), FullParent &&
+        FullParent->GetFName() == TEXT("M_WowSpellAlphaKey") && Full->GetBlendMode() == BLEND_Masked &&
+        FMath::IsNearlyEqual(Full->GetOpacityMaskClipValue(), 224.f / 255.f))) return false;
+    int32 AdditivePasses = 0;
+    for (int32 Slot = 0; Slot < Effect->GetGeometryCount(); ++Slot)
+        if (const auto* Material = Effect->Mesh->GetMaterial(Effect->GetEmitterCount() + Slot))
+            AdditivePasses += Material->GetBlendMode() == BLEND_Additive;
+    TestEqual(TEXT("All five additive materials survive"), AdditivePasses, 5);
+
+    Effect->StopEmitting();
+    Effect->AnimateBones(Effect->StopAgeMs + 80.f);
+    Effect->RenderGeometry();
+    auto* Fade = Effect->Mesh->GetMaterial(Section);
+    auto* FadeParent = Fade ? Fade->GetMaterial() : nullptr;
+    float Alpha = 0.f;
+    const float Expected = (14090.f / 32767.f) * (1.f - 80.f / 167.f);
+    if (!TestTrue(TEXT("Sequence 159 uses the fade parent and the original unquantized texture weight"), FadeParent &&
+        FadeParent->GetFName() == TEXT("M_WowSpellAlphaKeyFade") && Fade->GetBlendMode() == BLEND_Translucent &&
+        Fade->GetScalarParameterValue(FMaterialParameterInfo(TEXT("ElementAlpha")), Alpha) && FMath::IsNearlyEqual(Alpha, Expected, .002f))) return false;
+    TestTrue(TEXT("The alpha-key section remains visible during the fade"), Effect->Mesh->IsMeshSectionVisible(Section));
+    Effect->AnimateBones(Effect->StopAgeMs + 167.f);
+    Effect->RenderGeometry();
+    TestFalse(TEXT("The alpha-key section is hidden when its track reaches zero"), Effect->Mesh->IsMeshSectionVisible(Section));
+
+    if (GUsingNullRHI)
+    {
+        AddInfo(TEXT("GPU alpha boundary requires a rendering editor run"));
+        return true;
+    }
+
+    // Sample the cutoff and a white control through the GPU parents used by the aura.
+    constexpr uint8 AlphaBytes[] = {223, 224, 225, 255};
+    constexpr uint8 GuideGreen[] = {64, 128, 192, 255};
+    constexpr int32 TexelCount = UE_ARRAY_COUNT(AlphaBytes);
+    constexpr float FadeAlpha = .5f;
+    if (!TestNotNull(TEXT("The test world has a render scene"), World->Scene)) return false;
+    UTexture2D* Strip = UTexture2D::CreateTransient(TexelCount, 1, PF_B8G8R8A8);
+    if (!TestNotNull(TEXT("Synthetic alpha strip"), Strip)) return false;
+    auto& Bulk = Strip->GetPlatformData()->Mips[0].BulkData;
+    auto* Texels = static_cast<FColor*>(Bulk.Lock(LOCK_READ_WRITE));
+    for (int32 Index = 0; Index < TexelCount; ++Index)
+        Texels[Index] = FColor(255, GuideGreen[Index], 255, AlphaBytes[Index]);
+    Bulk.Unlock();
+    Strip->Filter = TF_Nearest;
+    Strip->SRGB = true;
+    Strip->UpdateResource();
+
+    auto* Quad = NewObject<UProceduralMeshComponent>(Actor);
+    Actor->AddInstanceComponent(Quad);
+    Quad->SetupAttachment(Actor->GetRootComponent());
+    Quad->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Quad->SetCastShadow(false);
+    constexpr double QuadDepth = 300.;
+    constexpr double QuadHalfWidth = 290.;
+    const TArray<FVector> Vertices{{QuadDepth,-QuadHalfWidth,-150}, {QuadDepth,QuadHalfWidth,-150},
+        {QuadDepth,QuadHalfWidth,150}, {QuadDepth,-QuadHalfWidth,150}};
+    const TArray<FVector2D> UVs{{0,1}, {1,1}, {1,0}, {0,0}};
+    const TArray<FColor> Colors{FColor::White, FColor::White, FColor::White, FColor::White};
+    Quad->CreateMeshSection(0, Vertices, {0,1,2, 0,2,3}, {}, UVs, Colors, {}, false);
+    Quad->RegisterComponent();
+    if (!TestTrue(TEXT("The sample quad is registered with a render state"),
+        Quad->IsRegistered() && Quad->IsRenderStateCreated())) return false;
+
+    auto* ControlParent = LoadObject<UMaterial>(nullptr, TEXT("/Game/Materials/M_WowM2Opaque.M_WowM2Opaque"));
+    if (!TestNotNull(TEXT("Known opaque calibration material"), ControlParent)) return false;
+#if WITH_EDITOR
+    for (auto* Parent : {ControlParent, FullParent, FadeParent})
+    {
+        // A newly loaded parent may still be missing permutations even when its
+        // pending jobs have finished. Never measure the fallback material.
+        Parent->EnsureIsComplete();
+        if (!Parent->IsComplete())
+            Parent->ForceRecompileForRendering(EMaterialShaderPrecompileMode::Synchronous);
+        if (!TestTrue(FString::Printf(TEXT("The capture shader is ready for %s"), *Parent->GetName()), Parent->IsComplete()))
+            return false;
+    }
+#endif
+    auto* ControlStrip = UMaterialInstanceDynamic::Create(ControlParent, Quad);
+    auto* FullStrip = UMaterialInstanceDynamic::Create(FullParent, Quad);
+    auto* FadeStrip = UMaterialInstanceDynamic::Create(FadeParent, Quad);
+    ControlStrip->SetTextureParameterValue(TEXT("ParticleTexture"), Strip);
+    FullStrip->SetTextureParameterValue(TEXT("ParticleTexture"), Strip);
+    FadeStrip->SetTextureParameterValue(TEXT("ParticleTexture"), Strip);
+    FadeStrip->SetScalarParameterValue(TEXT("ElementAlpha"), FadeAlpha);
+
+    constexpr int32 Size = 96;
+    constexpr double NearPlane = 10.;
+    constexpr double FarPlane = 1000.;
+    constexpr double HalfFov = UE_DOUBLE_PI / 4.;
+    auto* Capture = NewObject<USceneCaptureComponent2D>(Actor);
+    Actor->AddInstanceComponent(Capture);
+    Capture->SetupAttachment(Actor->GetRootComponent());
+    auto* Target = NewObject<UTextureRenderTarget2D>(Capture);
+    Target->ClearColor = FLinearColor::Black;
+    Target->InitCustomFormat(Size, Size, PF_FloatRGBA, true);
+    Target->UpdateResourceImmediate(true);
+    Capture->TextureTarget = Target;
+    Capture->ProjectionType = ECameraProjectionMode::Perspective;
+    Capture->FOVAngle = 90.f;
+    Capture->bUseCustomProjectionMatrix = true;
+    Capture->CustomProjectionMatrix = FReversedZPerspectiveMatrix(HalfFov, Size, Size, NearPlane, FarPlane);
+    Capture->bOverride_CustomNearClippingPlane = true;
+    Capture->CustomNearClippingPlane = NearPlane;
+    Capture->MaxViewDistanceOverride = FarPlane;
+    Capture->bRenderInMainRenderer = false;
+    Capture->CaptureSource = SCS_SceneColorHDR;
+    Capture->CompositeMode = SCCM_Overwrite;
+    Capture->bCaptureEveryFrame = false;
+    Capture->bCaptureOnMovement = false;
+    Capture->ShowFlags.SetAntiAliasing(false);
+    Capture->ShowFlags.SetTemporalAA(false);
+    Capture->ShowFlags.SetScreenPercentage(false);
+    Capture->ShowFlags.SetTranslucency(true);
+    Capture->ShowFlags.SetSeparateTranslucency(false);
+    Capture->ShowFlags.SetEyeAdaptation(false);
+    Capture->ShowFlags.SetFog(false);
+    Capture->ShowFlags.SetBloom(false);
+    Capture->ShowFlags.SetMotionBlur(false);
+    Capture->PrimitiveRenderMode = ESceneCapturePrimitiveRenderMode::PRM_UseShowOnlyList;
+    Capture->RegisterComponent();
+    ON_SCOPE_EXIT { Capture->DestroyComponent(); };
+    Capture->SetWorldLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
+    Capture->ShowOnlyComponent(Quad);
+    auto* Resource = Target->GameThread_GetRenderTargetResource();
+    if (!TestTrue(TEXT("The camera is registered and has a render target"), Capture->IsRegistered() && Resource)) return false;
+
+    const auto Sample = [&](UMaterialInstanceDynamic* Material, TArray<FLinearColor>& Pixels)
+    {
+        Quad->SetMaterial(0, Material);
+        // Blend-mode changes recreate the primitive render state before capture.
+        World->SendAllEndOfFrameUpdates();
+        Capture->CaptureScene();
+        FlushRenderingCommands();
+        return Resource->ReadLinearColorPixels(Pixels, FReadSurfaceDataFlags(RCM_MinMax)) && Pixels.Num() == Size * Size;
+    };
+    const auto PixelX = [](int32 Texel)
+    {
+        const double QuadPixels = QuadHalfWidth * Size / (QuadDepth * FMath::Tan(HalfFov));
+        return FMath::FloorToInt((Size - QuadPixels) * .5 + (Texel + .5) * QuadPixels / TexelCount);
+    };
+    const auto Pixel = [](const TArray<FLinearColor>& Pixels, int32 X) { return Pixels[Size * (Size / 2) + X]; };
+
+    TArray<FLinearColor> ControlPixels;
+    if (!TestTrue(TEXT("Read the opaque calibration capture"), Sample(ControlStrip, ControlPixels))) return false;
+    const FLinearColor White = Pixel(ControlPixels, PixelX(TexelCount - 1));
+    const float Outside = ControlPixels[Size * (Size / 8) + Size / 2].R;
+    AddInfo(FString::Printf(TEXT("Alpha key fixture near=%.1f far=%.1f quadDepth=%.1f white=%s outsideR=%.6f"),
+        NearPlane, FarPlane, QuadDepth, *White.ToString(), Outside));
+    constexpr float Tolerance = .02f;
+    bool bCalibrated = TestTrue(TEXT("The capture contains a white card on a black background"),
+        FMath::IsFinite(White.R) && White.R > .1f && FMath::Abs(Outside) < Tolerance * White.R);
+    const float Reference = FMath::Max(.01f, White.R);
+    for (int32 Index = 0; Index < TexelCount; ++Index)
+    {
+        const int32 X = PixelX(Index);
+        const FLinearColor Control = Pixel(ControlPixels, X);
+        AddInfo(FString::Printf(TEXT("Alpha key calibration byte=%d pixel=(%d,%d) RGBA=%s"),
+            AlphaBytes[Index], X, Size / 2, *Control.ToString()));
+        const float ExpectedGreen = FLinearColor::FromSRGBColor(FColor(255, GuideGreen[Index], 255)).G;
+        bCalibrated &= TestTrue(FString::Printf(TEXT("Opaque control resolves texture column %d"), Index),
+            FMath::IsNearlyEqual(Control.R / Reference, 1.f, Tolerance) &&
+            FMath::IsNearlyEqual(Control.G / Reference, ExpectedGreen, Tolerance));
+    }
+    if (!bCalibrated)
+    {
+        Capture->CaptureSource = SCS_SceneDepth;
+        TArray<FLinearColor> DepthPixels;
+        if (Sample(ControlStrip, DepthPixels))
+            AddInfo(FString::Printf(TEXT("Alpha key fixture center depth=%.3f cm, expected %.3f cm"),
+                Pixel(DepthPixels, Size / 2).R, QuadDepth));
+        return false;
+    }
+
+    TArray<FLinearColor> FullPixels, FadePixels;
+    if (!TestTrue(TEXT("Read both alpha-key GPU captures"), Sample(FullStrip, FullPixels) && Sample(FadeStrip, FadePixels))) return false;
+    for (int32 Index = 0; Index < TexelCount; ++Index)
+    {
+        const int32 Byte = AlphaBytes[Index];
+        const int32 X = PixelX(Index);
+        const float FullRed = Pixel(FullPixels, X).R;
+        const float FadeRed = Pixel(FadePixels, X).R;
+        const float FullSignal = FullRed / Reference;
+        const float FadeSignal = FadeRed / Reference;
+        const bool bSurvives = Byte >= 224;
+        const float ExpectedFull = bSurvives ? 1.f : 0.f;
+        const float ExpectedFade = bSurvives ? FadeAlpha * Byte / 255.f : 0.f;
+        AddInfo(FString::Printf(TEXT("Alpha key byte=%d pixel=(%d,%d) fullR=%.6f fadeR=%.6f fullRelative=%.6f fadeRelative=%.6f expectedFade=%.6f"),
+            Byte, X, Size / 2, FullRed, FadeRed, FullSignal, FadeSignal, ExpectedFade));
+        TestTrue(FString::Printf(TEXT("Byte %d has the expected coverage at full alpha"), Byte),
+            FMath::IsNearlyEqual(FullSignal, ExpectedFull, Tolerance));
+        TestTrue(FString::Printf(TEXT("Byte %d has the expected texture-weighted signal at half alpha"), Byte),
+            FMath::IsNearlyEqual(FadeSignal, ExpectedFade, Tolerance));
     }
     return true;
 }

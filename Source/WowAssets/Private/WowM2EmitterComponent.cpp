@@ -22,11 +22,24 @@
 #include "Misc/Parse.h"
 #endif
 
-#if UE_BUILD_DEVELOPMENT
 namespace
 {
 constexpr float FullModelAlpha = .99998999f;
+constexpr float MinimumModelAlpha = .0001f;
+constexpr uint16 TwoSided = 0x4;
+constexpr uint16 NoDepthTest = 0x8;
+constexpr uint16 NoDepthWrite = 0x10;
+const FName SpellAlphaKeyAlpha(TEXT("ElementAlpha"));
 
+bool IsSupportedSpellAlphaKey(const FM2RenderPass& Pass)
+{
+    return Pass.BlendMode == 1 && Pass.TextureCount == 1 && Pass.Combiner == 1 && Pass.TexCoord <= 1;
+}
+}
+
+#if UE_BUILD_DEVELOPMENT
+namespace
+{
 bool SkyOpaqueBase(const FM2RenderPass& Pass, float Alpha)
 {
     return Pass.BaseMaterialBlendMode <= 1 && Alpha >= FullModelAlpha;
@@ -209,7 +222,11 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
     {
         if (bPersistentGeometry && !PersistentRenderPasses.Contains(I)) continue;
         const auto& Pass=Model->RenderPasses[I]; if(!Model->TexturePaths.IsValidIndex(Pass.TextureIndex) || !Model->Submeshes.IsValidIndex(Pass.SubmeshIndex)) continue;
-        auto* Texture=ParticleTexture(Model->TexturePaths[Pass.TextureIndex],Mpq,Cache,bUseModelMaterials && Model->TextureFlags.IsValidIndex(Pass.TextureIndex)?Model->TextureFlags[Pass.TextureIndex]:-1,bGlueScene,bSkyProbe); if(!Texture) continue;
+        const bool bUseSpellAlphaKey = bUseSpellDepth && IsSupportedSpellAlphaKey(Pass);
+        const int32 Wrap = (bUseModelMaterials || bUseSpellAlphaKey) && Model->TextureFlags.IsValidIndex(Pass.TextureIndex)
+            ? Model->TextureFlags[Pass.TextureIndex] : -1;
+        auto* Texture = ParticleTexture(Model->TexturePaths[Pass.TextureIndex], Mpq, Cache, Wrap, bGlueScene, bSkyProbe || bUseSpellAlphaKey);
+        if (!Texture) continue;
         const TCHAR* MaterialPath=bUseModelMaterials?(Pass.BlendMode==0?TEXT("/Game/Materials/M_WowGlueOpaque"):Pass.BlendMode==1?TEXT("/Game/Materials/M_WowGlueMasked"):Pass.BlendMode==3 || Pass.BlendMode==4?TEXT("/Game/Materials/M_WowGlueAdd"):TEXT("/Game/Materials/M_WowGlueAlpha")):
             DepthGeometry && Pass.BlendMode==0?TEXT("/Game/Materials/M_WowM2Opaque"):
             DepthGeometry && Pass.BlendMode==1?TEXT("/Game/Materials/M_WowM2Masked"):
@@ -232,10 +249,34 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
             }
         }
         UMaterialInstanceDynamic* SpellDepthMaterial = nullptr;
-        constexpr uint16 TwoSided = 0x4;
-        constexpr uint16 NoDepthTestOrWrite = 0x8 | 0x10;
-        if (bUseSpellDepth && Pass.BlendMode == 0 && Pass.BaseMaterialBlendMode == 0 &&
-            !(Pass.Flags & NoDepthTestOrWrite))
+        bool bSpellAlphaKey = false;
+        if (bUseSpellAlphaKey)
+        {
+            const bool bWritesOpaqueDepth = Pass.BaseMaterialBlendMode <= 1 && !(Pass.Flags & (NoDepthTest | NoDepthWrite));
+            const TCHAR* BlendPath = Pass.Flags & NoDepthTest
+                ? TEXT("/Game/Materials/M_WowSpellAlphaKeyNoDepth.M_WowSpellAlphaKeyNoDepth")
+                : TEXT("/Game/Materials/M_WowSpellAlphaKeyFade.M_WowSpellAlphaKeyFade");
+            auto* FadeParent = LoadObject<UMaterial>(nullptr, BlendPath);
+            auto* DepthParent = bWritesOpaqueDepth ? LoadObject<UMaterial>(nullptr,
+                TEXT("/Game/Materials/M_WowSpellAlphaKey.M_WowSpellAlphaKey")) : nullptr;
+            if (FadeParent && (!bWritesOpaqueDepth || DepthParent))
+            {
+                const float ShowBackfaces = Pass.Flags & TwoSided ? 1.f : 0.f;
+                Material = UMaterialInstanceDynamic::Create(FadeParent, this);
+                Material->SetTextureParameterValue(TEXT("ParticleTexture"), Texture);
+                Material->SetScalarParameterValue(TEXT("ShowBackfaces"), ShowBackfaces);
+                Material->SetScalarParameterValue(TEXT("AlwaysBlend"), Pass.BaseMaterialBlendMode > 1 ? 1.f : 0.f);
+                if (DepthParent)
+                {
+                    SpellDepthMaterial = UMaterialInstanceDynamic::Create(DepthParent, this);
+                    SpellDepthMaterial->SetTextureParameterValue(TEXT("ParticleTexture"), Texture);
+                    SpellDepthMaterial->SetScalarParameterValue(TEXT("ShowBackfaces"), ShowBackfaces);
+                }
+                bSpellAlphaKey = true;
+            }
+        }
+        else if (bUseSpellDepth && Pass.BlendMode == 0 && Pass.BaseMaterialBlendMode == 0 &&
+            !(Pass.Flags & (NoDepthTest | NoDepthWrite)))
         {
             // Keep the spell's unlit colour and texture sampling. Only this
             // pass may switch to depth-writing geometry at full model alpha.
@@ -248,7 +289,7 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
                 SpellDepthMaterial->SetTextureParameterValue(TEXT("ParticleTexture"), Texture);
             }
         }
-        const bool bAuthoredWinding = bUseModelMaterials || (SpellDepthMaterial && !(Pass.Flags & TwoSided));
+        const bool bAuthoredWinding = bUseModelMaterials || bSpellAlphaKey || (SpellDepthMaterial && !(Pass.Flags & TwoSided));
 
         // Skin section vertex ranges address the skin lookup, while the parser
         // resolves triangle indices to the M2 vertex array. Build a compact
@@ -286,7 +327,11 @@ bool UWowM2EmitterComponent::Initialize(TSharedPtr<const FM2Data> InModel,FMpqMa
             }
             SkyProbeAlphaMaterials.Add(Alpha);
         }
-        if (bUseSpellDepth) SpellDepthMaterials.Add(SpellDepthMaterial);
+        if (bUseSpellDepth)
+        {
+            SpellDepthMaterials.Add(SpellDepthMaterial);
+            SpellAlphaKeyPasses.Add(bSpellAlphaKey);
+        }
         GeometryPasses.Add(I); Textures.Add(Texture); Materials.Add(Material);
         GeometryVertices.Add(MoveTemp(Vertices)); GeometryTriangles.Add(MoveTemp(Triangles));
     }
@@ -547,12 +592,15 @@ void UWowM2EmitterComponent::RenderGeometry()
             Color.A *= SkyProbeWeight;
             SkyProbeAlphas[S] = Color.A;
         }
+        const bool bSpellAlphaKey = SpellAlphaKeyPasses.IsValidIndex(S) && SpellAlphaKeyPasses[S];
         auto* Material = Materials[MaterialSlot].Get();
         if (SpellDepthMaterials.IsValidIndex(S) && SpellDepthMaterials[S] && Color.A >= FullModelAlpha)
             Material = SpellDepthMaterials[S].Get();
+        else if (bSpellAlphaKey && Color.A >= MinimumModelAlpha)
+            Material->SetScalarParameterValue(SpellAlphaKeyAlpha, Color.A);
         if (bSkyProbe && SkyProbeAlphaMaterials[S] && Color.A < FullModelAlpha)
             Material = SkyProbeAlphaMaterials[S].Get();
-        if (bPersistentGeometry && Color.A < .0001f)
+        if ((bPersistentGeometry || bSpellAlphaKey) && Color.A < MinimumModelAlpha)
         {
             if (Draw->IsMeshSectionVisible(Section)) Draw->SetMeshSectionVisible(Section,false);
             continue;
@@ -586,7 +634,7 @@ void UWowM2EmitterComponent::RenderGeometry()
                 const FVector Value=Matrix.TransformPosition(FVector(Tex.X,Tex.Y,0));
                 return FVector2D(Value.X,Value.Y);
             };
-            UV.Add(TexCoord(bUseModelMaterials?Pass.TexCoord:0,PrimaryUV));
+            UV.Add(TexCoord(bUseModelMaterials || bSpellAlphaKey ? Pass.TexCoord : 0, PrimaryUV));
             if(bUseModelMaterials && Pass.TextureCount==2) UV1.Add(TexCoord(Pass.SecondaryTexCoord,SecondaryUV));
             FLinearColor C=Color;
             if(bGlueScene && !(Pass.Flags&1))

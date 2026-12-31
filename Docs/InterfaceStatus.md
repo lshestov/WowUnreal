@@ -1272,17 +1272,17 @@ a departure or a kit change. The editor covers two different seat
 layouts, a non-ejectable seat and a nested vehicle. The live check
 uses the stationary Chopper.
 
-### Remaining direct calls after the Help and lag report checks
+### Remaining direct calls after the quest dialog checks
 
 The same 2,796 source fragments contain 17,019 direct calls to 3,957
-names. Of the 289 globals in the first classified list, 158 still
+names. Of the 289 globals in the first classified list, 156 still
 lack functions in this HUD snapshot. Their original classifications
 are useful for choosing tests.
 
 | Original caller classification | Names |
 | --- | ---: |
 | Requires another service or feature | 72 |
-| Uses a different route in this client | 49 |
+| Uses a different route in this client | 47 |
 | Outside the current Windows sample | 25 |
 | Conditional on a specific interaction | 7 |
 | Lua callbacks | 5 |
@@ -1594,8 +1594,8 @@ cases need an ordinary account outside a rest area.
 The emitter uses an opaque parent only for a fully opaque, depth-tested M2
 pass with depth writes enabled. The material returns to the alpha path when
 the sampled model alpha fades. Neighboring translucent and additive passes,
-particles and ribbons keep their own materials. Alpha-key passes still need
-a separate threshold comparison.
+particles and ribbons keep their own materials. See the
+[alpha-key measurement](#hand-of-protection-cutout) for masked effects.
 
 [426](../Scripts/Verification/426-banner-depth.json) looks at the Horde banner
 on the training dummy in Darnassus. With a fixed camera it samples scene depth
@@ -1609,6 +1609,21 @@ Block model over multiple frames, checks both additive sections, then cancels
 the aura from the buff button. The editor test
 `WowUnreal.Gameplay.PersistentSpellDepth` also covers a fading opaque pass
 and the depth-test and depth-write flags.
+
+### Hand of Protection cutout
+
+[437](../Scripts/Verification/437-hand-of-protection-cutout.json) casts
+spell 1022 from the action bar, checks the server aura and measures the
+depth of BlessingofProtection_Base.m2 in front of the ground. Cancel via
+the buff icon, wait for the removal and compare the three game frames.
+
+The solid cutout uses a texture alpha threshold of 224/255. The translucent
+pass keeps the same holes and scales the remaining coverage by the
+animated alpha. The editor checks the six model batches and samples the
+actual GPU parents with texture bytes 223, 224, 225 and 255 against a
+separate opaque reference. This tests coverage and color. The translucent
+fade does not write the original model's depth, and the original no-fog
+flag and adjacent opaque passes still need separate comparisons.
 
 ## GM ticket surveys
 
@@ -1670,6 +1685,31 @@ the empty trade with one 011C. The network peer observes all three states.
 `WowUnreal.Network.TradeProposalReplies` also checks the busy response
 during loss of control and for a dead or ghost sender, plus ignore-list
 precedence and late open-window packets.
+
+### Camera inside a remote player
+
+Compare [the aligned mage](../Scripts/Verification/438-camera-player-aligned.json)
+with [the offset mage](../Scripts/Verification/439-camera-player-offset.json).
+Keep the same camera pose in the auction hall. A second character stands
+four yards behind the player and moves three yards sideways between runs.
+The local view omits a remote character's body and equipment when the eye
+or the center of the near plane is inside its oriented selection box.
+Other views keep the mesh. The cursor skips only that box after checking
+the current pose and attachment again.
+
+Compare the actual viewport before the second player joins, while hovering
+Auctioneer Jaxon, during the auction and after departure. The raw depth
+snapshot includes the obstructing mesh. A separate diagnostic capture
+applies the local exclusion. The two captures help explain the viewport
+images. The native left click selects Jaxon. A separate interaction
+opens the auction window, where the second player's trade request gets
+a busy response. Closing the auction permits the next request.
+
+The editor also covers a wall, a second collider on the same actor,
+equipment replacement and a player moving or attaching to another
+actor between the view update and a cursor trace. The live comparison
+uses one unmounted obstruction. It does not cover stacked players,
+passengers, or a right-click to open the auction.
 
 ## Chat language selection and comprehension
 
@@ -1768,6 +1808,34 @@ precedence. [Active chat focus](../Scripts/Verification/436-active-chat-focus.js
 checks an ordinary click, insertion in the middle of a draft, the new caret
 position and a transfer to a different edit box. Run this case in the
 offline HUD with native mouse input.
+
+## Linking items and spells from a quest dialog
+
+The quest giver and the journal each have a separate set of rewards.
+`GetQuestItemLink` uses the active dialog and a one-based row within
+`required`, `reward` or `choice`. `GetQuestSpellLink` uses the display
+spell. The Slate cards call the original modified-click handlers and keep
+keyboard focus in the current editor between mouse press and release.
+The editor tests run the original QuestInfo and QuestFrameTemplates
+scripts and cover an uncached item, Control-click and a different journal
+selection. If an item template arrives late, refresh only the same
+still-visible preview. Switching to another item cancels the pending
+update.
+
+In each of the following checks, the chat editor has focus before and
+after Shift-click. Compare the entire link including color, display name
+and player level for items. Linking sends no chat message. Use the normal
+button to finish the quest on a disposable character.
+
+* [Wolves Across the Border](../Scripts/Verification/440-quest-link-choices.json)
+  links the required Diseased Wolf Pelt (50432). Select the shoes with a
+  normal click and link the Wolfskin Bracers (6070). Check the first
+  choice stays selected through turn-in and the character receives the shoes.
+* [Report to Goldshire](../Scripts/Verification/441-quest-link-reward.json)
+  links Pikeman Shield (6078) from the fixed reward card.
+* [Redemption](../Scripts/Verification/442-quest-link-spell.json) links
+  the visible spell 7328. The teaching cast 7329 stays internal.
+  Check the character learns 7328 on turn-in.
 
 ## Remaining compatibility work
 

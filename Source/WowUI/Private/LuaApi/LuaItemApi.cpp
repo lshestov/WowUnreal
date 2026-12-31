@@ -1231,12 +1231,14 @@ void ItemTooltip(lua_State* L,FWowLuaContext* C,int64 H,const FWowItemTemplate* 
     if (BankItem) State->ItemLink = WowLuaApi::ItemLinkForUi(C, *BankItem);
     else if (HyperlinkAttributes) State->ItemLink = Link(T, Id, *HyperlinkAttributes, RandomPropertyId);
     else if (Item) State->ItemLink = InstanceItemLink(C, *Item, T);
+    else if (View == EItemTooltipView::QuestPreview) State->ItemLink = DetailedItemLink(C, T, Id, {});
     else State->ItemLink = Link(T, Id);
     State->ItemId = Id;
     if (Item && Item->Guid && C->EntityManager && C->EntityManager->FindItem(Item->Guid) == Item)
         State->ItemGuid = Item->Guid;
     if (!T && View == EItemTooltipView::Hyperlink)
         State->PendingHyperlinkAttributes = HyperlinkAttributes ? *HyperlinkAttributes : FString();
+    State->bPendingQuestItem = !T && View == EItemTooltipView::QuestPreview;
     State->ItemName = T ? ItemName(*T, RandomPropertyId) :
         Localized(L, TEXT("RETRIEVING_ITEM_INFO"), TEXT("Retrieving item information..."));
     if(View==EItemTooltipView::Comparison) F->TooltipAddLine(H,Localized(L,TEXT("CURRENTLY_EQUIPPED"),TEXT("Currently Equipped")),1,.82f,0,false);
@@ -2152,6 +2154,15 @@ void WowLuaApi::UpdateDynamicItemTooltips(lua_State* L)
     {
         auto* State = Frames.GetTooltipState(Handle);
         if (!State) continue;
+        if (State->bPendingQuestItem && Context->ConnectionManager)
+        {
+            // The server can reply after the cursor has stopped moving. Use the
+            // current tooltip's item, independent of the selected journal row.
+            const uint32 Id = State->ItemId;
+            if (const auto* Item = Context->ConnectionManager->PacketHandler.ItemTemplates.Find(Id))
+                ItemTooltip(L, Context, Handle, Item, Id, nullptr, EItemTooltipView::QuestPreview);
+            continue;
+        }
         if (State->PendingHyperlinkAttributes && Context->ConnectionManager)
         {
             // A click can open ItemRefTooltip before SMSG_ITEM_QUERY_SINGLE_RESPONSE.

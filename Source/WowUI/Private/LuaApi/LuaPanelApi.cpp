@@ -5,6 +5,7 @@
 #include "WowEntityManager.h"
 #include "WowFrameManager.h"
 #include "WowEventSystem.h"
+#include "WowLuaVM.h"
 #include "WowSavedVariables.h"
 #include "WowUiText.h"
 #include "WowMapUi.h"
@@ -305,6 +306,38 @@ const TArray<FWowQuestRewardItem>* QuestTooltipItems(FWowLuaContext* C, const ch
     if (bChoice) return &Quest->ChoiceRewards;
     return bReward ? &Quest->RewardItems : nullptr;
 }
+uint32 QuestItemId(FWowLuaContext* C, const char* Type, double Row, bool bQuestLog)
+{
+    if (!Type || !FMath::IsFinite(Row) || Row < 1 || Row >= 8) return 0;
+    const auto* Items = QuestTooltipItems(C, Type, bQuestLog);
+    const int32 Index = int32(Row) - 1;
+    return Items && Items->IsValidIndex(Index) ? (*Items)[Index].ItemId : 0;
+}
+
+uint32 QuestRewardSpellId(FWowLuaContext* C, bool bQuestLog)
+{
+    if (bQuestLog)
+    {
+        const auto* Quest = QuestData(C, SelectedQuest(C));
+        return Quest ? Quest->RewardSpell : 0;
+    }
+    const auto* Quest = DialogReward(C);
+    return Quest ? Quest->DisplaySpell : 0;
+}
+
+FString QuestItemLink(FWowLuaContext* C, uint32 Id)
+{
+    // The link must use the actual item name and quality from the item cache.
+    return WowLuaApi::QueryItemTemplate(C, Id) ? WowLuaApi::ItemLinkForUi(C, Id, 0, 0) : FString();
+}
+
+FString QuestSpellLink(uint32 Id)
+{
+    if (const auto* Spell = Id ? FDbcStore::Get().Spells().GetById(Id) : nullptr)
+        return FString::Printf(TEXT("|cff71d5ff|Hspell:%u|h[%s]|h|r"), Id, *Spell->SpellName);
+    return {};
+}
+
 int PushQuestRewardSpell(lua_State* L, uint32 Display, int32 Cast)
 {
     const auto Spell = WowQuestRewardUi::Spell(Display, Cast);
@@ -373,6 +406,14 @@ int PushOptionalLink(lua_State* L, const FString& Link)
     if (Link.IsEmpty()) lua_pushnil(L);
     else lua_pushstring(L, TCHAR_TO_UTF8(*Link));
     return 1;
+}
+
+int PushQuestItemLink(lua_State* L, bool bQuestLog)
+{
+    auto* C = WowLuaApi::GetContext(L);
+    const char* Type = luaL_checkstring(L, 1);
+    const double Row = luaL_checknumber(L, 2);
+    return PushOptionalLink(L, QuestItemLink(C, QuestItemId(C, Type, Row, bQuestLog)));
 }
 
 FString AbandonItems(FWowLuaContext* C)
@@ -536,16 +577,56 @@ void WowLuaApi::SetUiPreference(lua_State* L,const FString& Key,int32 Value)
 }
 int WowLuaApi::SetQuestItemTooltip(lua_State* L, int64 Handle, bool bQuestLog)
 {
-    auto* C = GetContext(L);
-    const auto* Type = lua_tostring(L, 2);
-    const double Row = lua_tonumber(L, 3);
-    const auto* Items = Type && Row >= 1 && Row < 7 ? QuestTooltipItems(C, Type, bQuestLog) : nullptr;
-    const int32 Index = Items ? int32(Row) - 1 : INDEX_NONE;
-    if (!Items || !Items->IsValidIndex(Index) || !(*Items)[Index].ItemId)
+    const uint32 Item = QuestItemId(GetContext(L), lua_tostring(L, 2), lua_tonumber(L, 3), bQuestLog);
+    if (!Item)
         return luaL_error(L, "Invalid quest item in %s(\"type\", index)", bQuestLog ? "SetQuestLogItem" : "SetQuestItem");
 
-    ShowQuestItemTooltip(L, Handle, (*Items)[Index].ItemId);
+    ShowQuestItemTooltip(L, Handle, Item);
     return 0;
+}
+
+bool WowLuaApi::HandleQuestDialogModifiedClick(lua_State* L, const char* ItemType, int32 Index, uint32 ExpectedId)
+{
+    auto* C = L ? GetContext(L) : nullptr;
+    if (!C || !C->FrameManager) return false;
+
+    if (auto* VM = FWowLuaVM::FromState(L)) VM->BeginCallback();
+    // A native quest card is an SButton activated by the left mouse button.
+    TGuardValue<FString> MouseButton(C->FrameManager->CurrentMouseButton, TEXT("LeftButton"));
+    const auto Call = [L](const char* Name, const char* Argument, int32 Results) -> bool
+    {
+        const int32 Top = lua_gettop(L);
+        lua_getglobal(L, Name);
+        bool bValue = false;
+        if (lua_isfunction(L, -1))
+        {
+            if (Argument) lua_pushstring(L, Argument);
+            if (FWowLuaVM::CallWithAddonMemory(L, Argument ? 1 : 0, Results) == 0)
+                bValue = Results && lua_toboolean(L, -1);
+            else if (const char* Error = lua_tostring(L, -1))
+                UE_LOG(LogTemp, Warning, TEXT("Quest reward click failed: %s"), UTF8_TO_TCHAR(Error));
+        }
+        lua_settop(L, Top);
+        return bValue;
+    };
+    if (!Call("IsModifiedClick", nullptr, 1)) return false;
+
+    if (ItemType)
+    {
+        const uint32 Item = QuestItemId(C, ItemType, Index, false);
+        if (Item && Item == ExpectedId)
+        {
+            const FString Link = QuestItemLink(C, Item);
+            if (!Link.IsEmpty()) Call("HandleModifiedItemClick", TCHAR_TO_UTF8(*Link), 0);
+        }
+    }
+    else if (Call("IsModifiedClick", "CHATLINK", 1))
+    {
+        const uint32 Spell = QuestRewardSpellId(C, false);
+        const FString Link = Spell == ExpectedId ? QuestSpellLink(Spell) : FString();
+        if (!Link.IsEmpty()) Call("ChatEdit_InsertLink", TCHAR_TO_UTF8(*Link), 0);
+    }
+    return true; // Modified clicks do not select a reward, even with no active chat or cached link.
 }
 
 bool WowLuaApi::ShowQuestHyperlinkTooltip(lua_State* L, int64 Handle, uint32 QuestId)
@@ -609,13 +690,7 @@ int WowLuaApi::SetQuestRewardSpellTooltip(lua_State* L, int64 Handle, bool bQues
 {
     auto* C = GetContext(L);
     if (!C || !C->FrameManager) return 0;
-    uint32 SpellId = 0;
-    if (bQuestLog)
-    {
-        if (const auto* Quest = QuestData(C, SelectedQuest(C))) SpellId = Quest->RewardSpell;
-    }
-    else if (const auto* Quest = DialogReward(C))
-        SpellId = Quest->DisplaySpell;
+    const uint32 SpellId = QuestRewardSpellId(C, bQuestLog);
 
     if (SpellId && FDbcStore::Get().Spells().GetById(SpellId))
         C->FrameManager->TooltipSetSpell(Handle, int32(SpellId));
@@ -917,24 +992,13 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
             Delta >= -2 ? TEXT("ffffff00") : -Delta <= QuestGreenRange(P) ? TEXT("ff40c040") : TEXT("ff808080");
         return PushOptionalLink(S, FString::Printf(TEXT("|c%s|Hquest:%u:%d|h[%s]|h|r"), Color, Quest->QuestId, T->Level, *T->Title));
     });
-    RegisterPanel(L,"GetQuestLogItemLink",[](lua_State* S)->int {
-        auto* C = GetContext(S);
-        const char* Type = luaL_checkstring(S, 1);
-        const int32 Index = luaL_checkinteger(S, 2);
-        const auto* Items = QuestTooltipItems(C, Type, true);
-        if (!Items || Index < 1 || !Items->IsValidIndex(Index - 1)) return PushOptionalLink(S, {});
-        const uint32 Item = (*Items)[Index - 1].ItemId;
-        if (!Item) return PushOptionalLink(S, {});
-        C->ConnectionManager->RequestItemTemplate(Item);
-        return PushOptionalLink(S, C->ConnectionManager->PacketHandler.ItemTemplates.Contains(Item) ? ItemLinkForUi(C, Item) : FString());
+    RegisterPanel(L,"GetQuestItemLink",[](lua_State* S)->int { return PushQuestItemLink(S, false); });
+    RegisterPanel(L,"GetQuestLogItemLink",[](lua_State* S)->int { return PushQuestItemLink(S, true); });
+    RegisterPanel(L,"GetQuestSpellLink",[](lua_State* S)->int {
+        return PushOptionalLink(S, QuestSpellLink(QuestRewardSpellId(GetContext(S), false)));
     });
     RegisterPanel(L,"GetQuestLogSpellLink",[](lua_State* S)->int {
-        auto* C = GetContext(S);
-        const auto* T = QuestData(C, SelectedQuest(C));
-        if (!T || !T->RewardSpell) return PushOptionalLink(S, {});
-        const auto* Spell = FDbcStore::Get().Spells().GetById(T->RewardSpell);
-        return PushOptionalLink(S, Spell ? FString::Printf(TEXT("|cff71d5ff|Hspell:%u|h[%s]|h|r"),
-            T->RewardSpell, *Spell->SpellName) : FString());
+        return PushOptionalLink(S, QuestSpellLink(QuestRewardSpellId(GetContext(S), true)));
     });
     RegisterPanel(L,"GetQuestLogTitle",[](lua_State* S)->int {
         auto* C = GetContext(S);
@@ -1201,6 +1265,7 @@ int32 WowLuaApi::QuestJournalIndex(FWowLuaContext*, uint32) { return 0; }
 int WowLuaApi::SetQuestItemTooltip(lua_State*, int64, bool) { return 0; }
 bool WowLuaApi::ShowQuestHyperlinkTooltip(lua_State*, int64, uint32) { return false; }
 int WowLuaApi::SetQuestRewardSpellTooltip(lua_State*, int64, bool) { return 0; }
+bool WowLuaApi::HandleQuestDialogModifiedClick(lua_State*, const char*, int32, uint32) { return false; }
 void WowLuaApi::RegisterPanelApi(lua_State*) {}
 int32 WowLuaApi::GetUiPreference(lua_State*,const FString&,int32 Default) { return Default; }
 void WowLuaApi::SetUiPreference(lua_State*,const FString&,int32) {}

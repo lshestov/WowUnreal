@@ -1,0 +1,510 @@
+{
+  "description": "P49 final offset control on identical camera pose. Validate the raw occluder, player-view depth, Jaxon hover and native click, then repeat auction and trade lifecycle.",
+  "qaClass": 1,
+  "qaLevel": 20,
+  "qaGm": false,
+  "qaPeer": true,
+  "peerClass": 8,
+  "peerLevel": 20,
+  "peerOffset": 4,
+  "qaSpawnEntry": 15659,
+  "qaSpawnOffset": 1.5,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "openJaxonAuction",
+      "direction": "tx",
+      "opcode": "0255",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "trade-auction-view",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "realmEnablesAuction",
+      "direction": "rx",
+      "opcode": "0255",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "trade-auction-view",
+      "minBytes": 13,
+      "maxBytes": 13
+    },
+    {
+      "name": "incomingOfferAtAuction",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "trade-auction-busy",
+      "minBytes": 12,
+      "maxBytes": 12
+    },
+    {
+      "name": "auctionBusyReply",
+      "direction": "tx",
+      "opcode": "0118",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "trade-auction-busy",
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "auctionBusyEcho",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 2,
+      "maxCount": 2,
+      "phase": "trade-auction-busy",
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "auctionNeverBeginsTrade",
+      "direction": "tx",
+      "opcode": "0117",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "trade-auction-busy"
+    },
+    {
+      "name": "auctionDoesNotIgnorePeer",
+      "direction": "tx",
+      "opcode": "0119",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "trade-auction-busy"
+    },
+    {
+      "name": "auctionNeedsNoCancel",
+      "direction": "tx",
+      "opcode": "011C",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "trade-auction-busy"
+    },
+    {
+      "name": "auctionReceivesNoOpenWindow",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "trade-auction-busy",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "incomingOfferAfterClose",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "trade-idle-open",
+      "minBytes": 12,
+      "maxBytes": 12
+    },
+    {
+      "name": "idleBeginReply",
+      "direction": "tx",
+      "opcode": "0117",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "trade-idle-open",
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "idleReceivesOpenWindow",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 2,
+      "maxCount": 2,
+      "phase": "trade-idle-open",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "idleDoesNotReplyBusy",
+      "direction": "tx",
+      "opcode": "0118",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "trade-idle-open"
+    },
+    {
+      "name": "visibleCancelEmitsOnce",
+      "direction": "tx",
+      "opcode": "011C",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "trade-cancel",
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "realmConfirmsCancel",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 2,
+      "maxCount": 2,
+      "phase": "trade-cancel",
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "noAccept",
+      "direction": "tx",
+      "opcode": "011A",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "noSetItem",
+      "direction": "tx",
+      "opcode": "011D",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "noClearItem",
+      "direction": "tx",
+      "opcode": "011E",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "noSendGold",
+      "direction": "tx",
+      "opcode": "011F",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 95
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 40
+    },
+    {
+      "op": "select_entry",
+      "entry": 15659,
+      "timeout": 15
+    },
+    {
+      "op": "approach",
+      "range": 3,
+      "timeout": 18
+    },
+    {
+      "op": "remember_position"
+    },
+    {
+      "op": "lua",
+      "code": "SetMapToCurrentZone()\nfunction QAAuctionViewCheckpoint(label)\n  local x,y=GetPlayerMapPosition('player')\n  local map=GetMapInfo()\n  assert(map=='Stormwind' and math.abs(x-0.61157)<0.002 and math.abs(y-0.70551)<0.002)\n  if not QAAuctionViewX then QAAuctionViewX,QAAuctionViewY=x,y end\n  assert(math.abs(x-QAAuctionViewX)<0.0003 and math.abs(y-QAAuctionViewY)<0.0003)\n  print(string.format('QA_AUCTION_VIEW %s map=%s x=%.8f y=%.8f facing=%.6f',label,map,x,y,GetPlayerFacing()))\nend\nQAAuctionViewCheckpoint('before-peer')"
+    },
+    {
+      "op": "capture",
+      "name": "00-jaxon-before-peer"
+    },
+    {
+      "op": "view_depth_snapshot",
+      "name": "00-center-depth",
+      "timeout": 18,
+      "center": true,
+      "applyCameraOcclusion": true,
+      "expectCameraOccluder": false,
+      "minimumDepthCm": 200,
+      "expectPickEntry": 15659
+    },
+    {
+      "op": "view_depth_snapshot",
+      "name": "00-right-depth",
+      "timeout": 18,
+      "x": 0.84375,
+      "y": 0.567,
+      "applyCameraOcclusion": true,
+      "expectCameraOccluder": false,
+      "minimumDepthCm": 200
+    },
+    {
+      "op": "peer_start",
+      "peer": 0,
+      "timeout": 55
+    },
+    {
+      "op": "peer_wait_for_primary",
+      "peer": 0,
+      "timeout": 16
+    },
+    {
+      "op": "peer_target",
+      "peer": 0,
+      "timeout": 9
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('target')==QAUiPeerName and UnitIsPlayer('target') and UnitCanCooperate('player','target') and CheckInteractDistance('target',2)",
+      "timeout": 10
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "trade_ignore_watch",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local q={shows=0,closed=0,error=0,money=GetMoney(),oldBlock=GetCVar('blockTrades')}\nQATradeAuction=q\nassert(UnitName('player'):match('^Uiq[a-z]+$') and QAUiPeerName:match('^Uiq[a-z]+$') and UnitName('player')~=QAUiPeerName)\nassert(GetNumIgnores()==0 and not GetCursorInfo() and not TradeFrame:IsVisible())\nSetCVar('blockTrades','0')\nassert(GetCVar('blockTrades')=='0')\nlocal f=CreateFrame('Frame',nil,UIParent)\nq.observer=f\nf:RegisterEvent('TRADE_SHOW')\nf:RegisterEvent('TRADE_CLOSED')\nf:RegisterEvent('UI_ERROR_MESSAGE')\nf:SetScript('OnEvent',function(_,event,message)\n    if event=='TRADE_SHOW' then q.shows=q.shows+1\n    elseif event=='TRADE_CLOSED' then q.closed=q.closed+1\n    elseif (ERR_PLAYER_BUSY_S and message==format(ERR_PLAYER_BUSY_S,QAUiPeerName)) or (ERR_TRADE_BLOCKED_S and message==format(ERR_TRADE_BLOCKED_S,QAUiPeerName)) then\n        q.error=q.error+1\n    end\nend)\nfunction q.emptyOffer()\n    assert(not GetCursorInfo() and GetMoney()==q.money and GetPlayerTradeMoney()==0 and GetTargetTradeMoney()==0)\n    for i=1,7 do assert(not GetTradePlayerItemLink(i) and not GetTradeTargetItemLink(i)) end\nend"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.5
+    },
+    {
+      "op": "view_depth_snapshot",
+      "name": "selection-before-click",
+      "center": true,
+      "expectCameraOccluder": false,
+      "expectPickEntry": 15659,
+      "timeout": 18
+    },
+    {
+      "op": "lua",
+      "code": "ClearTarget(); QAAuctionViewCheckpoint('before-native-click')"
+    },
+    {
+      "op": "hover_world_unit",
+      "entry": 15659,
+      "timeout": 12
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('mouseover')=='Auctioneer Jaxon' and not UnitExists('target')",
+      "timeout": 6
+    },
+    {
+      "op": "capture",
+      "name": "00b-jaxon-hover"
+    },
+    {
+      "op": "click_world_unit_slate",
+      "entry": 15659,
+      "timeout": 12
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('target')=='Auctioneer Jaxon'",
+      "timeout": 6
+    },
+    {
+      "op": "assert_position_unchanged"
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')=='Auctioneer Jaxon'); print('QA_MOVE trade-auction-view')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "AuctionFrame and AuctionFrame:IsVisible() and AuctionFrameBrowse:IsVisible() and GetAuctionHouseDepositRate()==5",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetCVar('blockTrades')=='0' and GetNumIgnores()==0 and UnitName('target')=='Auctioneer Jaxon'); print('QA_MOVE trade-auction-busy')"
+    },
+    {
+      "op": "peer_trade",
+      "peer": 0,
+      "action": "initiate",
+      "timeout": 6
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "trade_ignore_wait_status",
+      "value": 0,
+      "timeout": 9
+    },
+    {
+      "op": "peer_trade_wait_primary_idle",
+      "peer": 0,
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "local q=QATradeAuction; assert(AuctionFrame:IsVisible() and AuctionFrameBrowse:IsVisible() and not TradeFrame:IsVisible() and q.shows==0 and q.closed==0 and q.error==0); q.emptyOffer(); print('QA_TRADE_AUCTION busy-with-auction-open')"
+    },
+    {
+      "op": "lua",
+      "code": "QAAuctionViewCheckpoint('auction-busy')"
+    },
+    {
+      "op": "capture",
+      "name": "01-auction-stays-open-trade-busy",
+      "timeout": 6
+    },
+    {
+      "op": "view_depth_snapshot",
+      "name": "01-center-depth",
+      "timeout": 18,
+      "center": true,
+      "applyCameraOcclusion": true,
+      "expectCameraOccluder": false,
+      "minimumDepthCm": 200,
+      "expectPickEntry": 15659
+    },
+    {
+      "op": "view_depth_snapshot",
+      "name": "01-right-depth",
+      "timeout": 18,
+      "x": 0.84375,
+      "y": 0.567,
+      "applyCameraOcclusion": true,
+      "expectCameraOccluder": false,
+      "minimumDepthCm": 200
+    },
+    {
+      "op": "click_frame",
+      "name": "BrowseCloseButton",
+      "nativeMouse": true,
+      "timeout": 10,
+      "label": "click-BrowseCloseButton"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not AuctionFrame:IsVisible() and not CanSendAuctionQuery('list')",
+      "timeout": 8
+    },
+    {
+      "op": "peer_target",
+      "peer": 0,
+      "timeout": 9
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')==QAUiPeerName and CheckInteractDistance('target',2) and GetCVar('blockTrades')=='0'); print('QA_MOVE trade-idle-open')"
+    },
+    {
+      "op": "peer_trade",
+      "peer": 0,
+      "action": "initiate",
+      "timeout": 6
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "trade_ignore_wait_status",
+      "value": 2,
+      "timeout": 9
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not AuctionFrame:IsVisible() and TradeFrame:IsVisible() and TradeFrameRecipientNameText:GetText()==QAUiPeerName and QATradeAuction.shows==1",
+      "timeout": 9
+    },
+    {
+      "op": "lua",
+      "code": "QATradeAuction.emptyOffer(); print('QA_TRADE_AUCTION trade-open-after-auction-close')"
+    },
+    {
+      "op": "lua",
+      "code": "QAAuctionViewCheckpoint('trade-open')"
+    },
+    {
+      "op": "capture",
+      "name": "02-trade-opens-after-auction-close",
+      "timeout": 6
+    },
+    {
+      "op": "view_depth_snapshot",
+      "name": "02-right-depth",
+      "timeout": 18,
+      "x": 0.84375,
+      "y": 0.567,
+      "applyCameraOcclusion": true,
+      "expectCameraOccluder": false,
+      "minimumDepthCm": 200
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE trade-cancel')"
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeFrameCancelButton",
+      "nativeMouse": true,
+      "timeout": 8,
+      "label": "click-TradeFrameCancelButton"
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "trade_ignore_wait_status",
+      "value": 3,
+      "timeout": 9
+    },
+    {
+      "op": "peer_trade_wait_primary_idle",
+      "peer": 0,
+      "timeout": 5
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not TradeFrame:IsVisible() and QATradeAuction.closed>=1",
+      "timeout": 7
+    },
+    {
+      "op": "lua",
+      "code": "QATradeAuction.emptyOffer(); QATradeAuction.observer:UnregisterAllEvents(); SetCVar('blockTrades',QATradeAuction.oldBlock); print('QA_TRADE_AUCTION closed-cleanly')"
+    },
+    {
+      "op": "peer_cleanup",
+      "peer": 0,
+      "timeout": 42
+    },
+    {
+      "op": "assert_position_unchanged"
+    },
+    {
+      "op": "select_entry",
+      "entry": 15659,
+      "timeout": 15
+    },
+    {
+      "op": "approach",
+      "range": 3,
+      "timeout": 18
+    },
+    {
+      "op": "lua",
+      "code": "QAAuctionViewCheckpoint('peer-left')"
+    },
+    {
+      "op": "capture",
+      "name": "03-jaxon-after-peer-left"
+    },
+    {
+      "op": "view_depth_snapshot",
+      "name": "03-right-depth",
+      "timeout": 18,
+      "x": 0.84375,
+      "y": 0.567,
+      "applyCameraOcclusion": true,
+      "expectCameraOccluder": false,
+      "minimumDepthCm": 200
+    }
+  ],
+  "qaSpawnGuid": 79707,
+  "peerOffsetY": 3
+}

@@ -15,6 +15,7 @@
 #include "Formats/Dbc/AreaTriggerDbc.h"
 #include "WowGameplayController.generated.h"
 
+class UBoxComponent;
 class UWowConnectionManager;
 class AWowPlayerCharacter;
 class UWowUIManager;
@@ -126,6 +127,8 @@ private:
     friend class FIdleWowDeathLifetimeTest;
     friend class FIdleWowFeignDeathPoseTest;
     friend class FIdleWowWorldPickTest;
+    friend class FIdleWowCameraOccludingPlayer;
+    friend struct FWowViewDepthSnapshot;
     friend class FIdleWowMouseTargetPolicyTest;
     friend class FIdleWowCorpseLootInteractionTest;
     friend class FIdleWowNativeBindingsTest;
@@ -384,7 +387,13 @@ private:
     void OnLeftClick();
     void OnLeftClickReleased();
     void TryTargetUnderCursor();
-    uint64 TraceWorldUnit(const FVector& Start, const FVector& End) const;
+    uint64 TraceWorldUnit(const FVector& Start, const FVector& End, const UBoxComponent* IgnoredCameraSelection = nullptr) const;
+    bool CanHideCameraOccludingPlayer() const;
+    const UBoxComponent* GetSelectionToIgnoreForCameraPick() const;
+    void HideCameraOccludingPlayer(const FVector& ViewLocation, TSet<FPrimitiveComponentId>& HiddenComponents);
+    const AActor* GetCameraOccludingPlayer() const;
+    bool IsCameraOccludingPlayerMesh(const class UMeshComponent& Mesh) const;
+    TWeakObjectPtr<UBoxComponent> CameraOccludingSelection;
     uint64 TracePosedGameObjects(const FVector& Start, const FVector& End, FCollisionQueryParams& Query, FHitResult& Hit) const;
     void TryTargetAtScreen(float MouseX,float MouseY);
     int64 GetUiFrameUnderCursor() const;

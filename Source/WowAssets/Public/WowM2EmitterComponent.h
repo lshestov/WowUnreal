@@ -20,6 +20,7 @@ class WOWASSETS_API UWowM2EmitterComponent : public USceneComponent
     friend class FGraphicsParticleDensity;
     friend class FWowM2WorldEmitterCapture;
     friend class FWowPersistentSpellDepthTest;
+    friend class FWowPersistentSpellAlphaKeyTest;
     GENERATED_BODY()
 public:
     UWowM2EmitterComponent();
@@ -84,6 +85,7 @@ private:
     TArray<float> SkyProbeAlphas;
     UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> SkyProbeAlphaMaterials;
     UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> SpellDepthMaterials;
+    TBitArray<> SpellAlphaKeyPasses;
     bool bWorldAnimation=false;
     float DisplayOpacity=1.f;
     FRandomStream WorldAnimationRandom;
