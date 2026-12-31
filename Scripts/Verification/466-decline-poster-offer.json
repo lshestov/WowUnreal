@@ -1,0 +1,190 @@
+{
+  "description": "At the Wanted Poster, verify Lua DeclineQuest closes the auto-launched offer without reusing the board.",
+  "qaRace": 5,
+  "qaClass": 1,
+  "qaLevel": 28,
+  "qaGm": false,
+  "qaPosition": {
+    "map": 530,
+    "x": 7572.2,
+    "y": -6875.6,
+    "z": 96.03,
+    "facing": 4.107
+  },
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "wanted-poster-use",
+      "phase": "poster",
+      "direction": "tx",
+      "opcode": "00B1",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "wanted-poster-gossip",
+      "phase": "poster",
+      "direction": "rx",
+      "opcode": "017D",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 71,
+      "maxBytes": 71
+    },
+    {
+      "name": "wanted-row-queries-offer",
+      "phase": "offer",
+      "direction": "tx",
+      "opcode": "0186",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 13,
+      "maxBytes": 13
+    },
+    {
+      "name": "wanted-group-details",
+      "phase": "offer",
+      "direction": "rx",
+      "opcode": "0188",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "offer-not-accepted",
+      "phase": "offer",
+      "direction": "tx",
+      "opcode": "0189",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "decline-does-not-reuse-board",
+      "phase": "decline",
+      "direction": "tx",
+      "opcode": "00B1",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "decline-does-not-accept",
+      "phase": "decline",
+      "direction": "tx",
+      "opcode": "0189",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 530,
+      "timeout": 110
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('questnpc')==nil and UnitGUID('questnpc')==nil and not UnitExists('questnpc'))"
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "time",
+      "minutes": 720
+    },
+    {
+      "op": "lua",
+      "code": "SetCVar('questfadingdisable','1'); ClearTarget(); assert(UnitLevel('player')==28); print('QA_MOVE poster')"
+    },
+    {
+      "op": "click_world_object",
+      "entry": 181147,
+      "nativeMouse": true,
+      "timeout": 20
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "This sign contains various announcements and notices of rewards.",
+      "timeout": 18
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Wanted: Knucklerot and Luzran (low level)",
+      "timeout": 18,
+      "enabled": true
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetNumGossipAvailableQuests()==1 and select('#',GetGossipAvailableQuests())==5); local title,level,trivial,daily,repeatable=GetGossipAvailableQuests(); assert(title=='Wanted: Knucklerot and Luzran' and level==21 and trivial==1 and daily==nil and repeatable==nil and not UnitExists('target'))"
+    },
+    {
+      "op": "wait_dialog_text",
+      "tag": "QuestGiverName",
+      "text": "Wanted Poster",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('questnpc')==nil and UnitGUID('questnpc')==nil and not UnitExists('questnpc')); assert(UnitName('npc')=='Wanted Poster' and UnitGUID('npc') and not UnitExists('npc')); QAWantedPoster=UnitGUID('npc')"
+    },
+    {
+      "op": "capture",
+      "name": "01-poster-low-level-row"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE offer')"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Wanted: Knucklerot and Luzran (low level)",
+      "label": "choose-wanted-poster-row",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog",
+      "id": 9156,
+      "timeout": 18
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Quest Objectives",
+      "timeout": 18
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetNumGossipAvailableQuests()==0 and select('#',GetGossipAvailableQuests())==0)"
+    },
+    {
+      "op": "wait_dialog_text",
+      "tag": "QuestGiverName",
+      "text": "Wanted Poster",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('questnpc')=='Wanted Poster' and UnitGUID('questnpc') and not UnitExists('questnpc') and UnitGUID('questnpc')==QAWantedPoster)"
+    },
+    {
+      "op": "capture",
+      "name": "02-original-wanted-quest-offer"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE decline'); DeclineQuest(); DeclineQuest()"
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(not UnitGUID('questnpc') and GetNumGossipAvailableQuests()==0)"
+    }
+  ]
+}

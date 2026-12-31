@@ -1,4 +1,6 @@
 #include "Widgets/SWowQuestDialog.h"
+#include "WowQuestDialogActions.h"
+#include "WowUpdateFields.h"
 #include "WowQuestDialogText.h"
 #include "WowQuestItemTooltip.h"
 #include "WowQuestMenuUi.h"
@@ -23,6 +25,7 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/Texture2D.h"
+#include "HAL/PlatformTime.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Components/Image.h"
 #include "WowFrameManager.h"
@@ -129,6 +132,7 @@ void SWowQuestDialog::Construct(const FArguments& InArgs)
     })
         [SNew(SBox).VAlign(VAlign_Center).Clipping(EWidgetClipping::ClipToBounds)
             [SAssignNew(NpcName,STextBlock).TextStyle(&CaptionText).Justification(ETextJustify::Center)
+                .Tag(FName(TEXT("QuestGiverName")))
                 .TextShapingMethod(ETextShapingMethod::FullShaping)
                 .OverflowPolicy(ETextOverflowPolicy::Ellipsis)]];
     Canvas->AddSlot().Alignment(FVector2D::ZeroVector).Offset(FMargin(326,15,32,32))
@@ -376,6 +380,8 @@ void SWowQuestDialog::SetQuestApiActive(bool bActive, uint64 MenuRevision)
         {
             Context->bQuestDialogActive = bActive;
             Context->bQuestRewardPage = bActive && bIsRewardDialog;
+            if (bActive) Context->ShownQuestDialogWidget = SharedThis(this);
+            else Context->ShownQuestDialogWidget.Reset();
             Context->ShownQuestMenuRevision = MenuRevision;
             if (MenuRevision) Context->ShownQuestMenuWidget = SharedThis(this);
             else Context->ShownQuestMenuWidget.Reset();
@@ -579,11 +585,17 @@ TSharedRef<SWidget> SWowQuestDialog::GossipRow(const FString& Label,const FSlate
 
 void SWowQuestDialog::ShowQuestDetails(const FWowQuestDetails& QuestDetails, bool bPvPRealm)
 {
+    const auto* Connection = ItemConnection.Get();
+    const auto* Handler = Connection ? &Connection->PacketHandler : nullptr;
+    QuestSourceMenuRevision = Handler && IsShowingGossip(Handler->GossipMenu.Revision) &&
+        WowQuestDialogActions::CanReturnToSourceMenu(QuestDetails, Handler->GossipMenu,
+            ShownGossipRevision, Handler->EntityManager.LocalPlayerGuid) ? ShownGossipRevision : 0;
     ContentArea->ScrollToStart();
     CurrentQuest = QuestDetails;
     bIsRewardDialog = false;
-    constexpr uint32 PvPQuestFlag = 0x2000;
-    bPvPQuestNeedsConfirmation = !bPvPRealm && (QuestDetails.Flags & PvPQuestFlag) != 0;
+    bQuestDecisionSubmitted = false;
+    QuestProgressRetryAt = 0.0;
+    bPvPQuestNeedsConfirmation = WowQuestDialogActions::FlagsPvP(QuestDetails, bPvPRealm);
     SetQuestApiActive(true);
     SelectedRewardChoice = 0;
 
@@ -595,9 +607,12 @@ void SWowQuestDialog::ShowQuestDetails(const FWowQuestDetails& QuestDetails, boo
 
 void SWowQuestDialog::ShowQuestReward(const FWowQuestDetails& QuestDetails)
 {
+    QuestSourceMenuRevision = 0;
     ContentArea->ScrollToStart();
     CurrentQuest = QuestDetails;
     bIsRewardDialog = true;
+    bQuestDecisionSubmitted = false;
+    QuestProgressRetryAt = 0.0;
     SetQuestApiActive(true);
     SelectedRewardChoice = QuestDetails.ChoiceRewards.IsEmpty() ? 0 : INDEX_NONE;
 
@@ -612,6 +627,8 @@ void SWowQuestDialog::CloseDialog()
     ResetOfferReveal();
     ClearConfirmation();
     ShownGossipRevision = 0;
+    QuestSourceMenuRevision = 0;
+    QuestProgressRetryAt = 0.0;
     SetQuestApiActive(false);
     if (Portrait.IsValid()) Portrait->SetVisibility(ESlateVisibility::Collapsed);
     if (ItemUI.IsValid()) WowQuestItemTooltip::Hide(*ItemUI.Get());
@@ -628,13 +645,67 @@ void SWowQuestDialog::AcceptCurrentQuest()
     if (!bIsRewardDialog && !CurrentQuest.RequestedItems.IsSet() && CurrentQuest.QuestId && GetVisibility()==EVisibility::Visible) OnAcceptClicked();
 }
 
+void SWowQuestDialog::ContinueCurrentQuest()
+{
+    OnContinueClicked();
+}
+
 void SWowQuestDialog::CompleteCurrentQuest()
 {
     if (bIsRewardDialog && CurrentQuest.QuestId && GetVisibility()==EVisibility::Visible) OnCompleteClicked();
 }
 
+bool SWowQuestDialog::RequestQuestReward(int32 Choice)
+{
+    if (!CanSubmitQuestDecision() || !bIsRewardDialog) return true;
+    if (CurrentQuest.ChoiceRewards.IsEmpty())
+    {
+        if (Choice > 0) return false;
+        SelectedRewardChoice = 0;
+    }
+    else
+    {
+        if (!CurrentQuest.ChoiceRewards.IsValidIndex(Choice)) return false;
+        SelectedRewardChoice = Choice;
+    }
+    OnCompleteClicked();
+    return true;
+}
+
+void SWowQuestDialog::DismissCurrentQuest()
+{
+    OnDeclineClicked();
+}
+
+FReply SWowQuestDialog::DeclineCurrentQuest()
+{
+    auto* Connection = ItemConnection.Get();
+    if (!Connection || !CanSubmitQuestDecision() || bIsRewardDialog)
+    {
+        return OnDeclineClicked();
+    }
+
+    auto& Handler = Connection->PacketHandler;
+    const uint64 Guid = CurrentQuest.QuestGiverGuid;
+    const auto* Source = Handler.EntityManager.Find(Guid);
+    // Build 12340 resumes gossip before testing the autoLaunched flag.
+    if (!Source || !Source->IsUnit() || Source->IsPlayer() ||
+        !(Source->GetField(UnitField::NPC_FLAGS) & WowNpcFlags::GOSSIP) ||
+        !WowQuestDialogActions::CanReturnToSourceMenu(CurrentQuest, Handler.GossipMenu,
+            QuestSourceMenuRevision, Handler.EntityManager.LocalPlayerGuid))
+    {
+        return OnDeclineClicked();
+    }
+
+    bQuestDecisionSubmitted = true;
+    CloseDialog();
+    Connection->SendGossipHello(Guid);
+    return FReply::Handled();
+}
+
 void SWowQuestDialog::ShowGossip(const FWowGossipMenu& Menu, int32 PlayerLevel)
 {
+    QuestSourceMenuRevision = 0;
     ResetOfferReveal();
     ClearConfirmation();
     ShownGossipRevision = Menu.Revision;
@@ -643,6 +714,8 @@ void SWowQuestDialog::ShowGossip(const FWowGossipMenu& Menu, int32 PlayerLevel)
     ContentArea->ScrollToStart();
     CurrentQuest=FWowQuestDetails();
     bIsRewardDialog = false;
+    bQuestDecisionSubmitted = false;
+    QuestProgressRetryAt = 0.0;
     bUsesGossipFrame = !Menu.bQuestList;
     ContentArea->ClearChildren();  ButtonArea->ClearChildren();
     ContentArea->AddSlot()[SNew(SSpacer).Size(FVector2D(1,10))];
@@ -736,6 +809,24 @@ bool SWowQuestDialog::IsConfirmingGossip() const
 bool SWowQuestDialog::IsConfirming() const
 {
     return ConfirmationArea && ConfirmationArea->GetVisibility().IsVisible();
+}
+
+bool SWowQuestDialog::CanSubmitQuestDecision() const
+{
+    if (!CurrentQuest.QuestId || !GetVisibility().IsVisible() || IsConfirming() || bQuestDecisionSubmitted) return false;
+    const auto* Connection = ItemConnection.Get();
+    if (!Connection) return true;
+    const auto& Packet = Connection->PacketHandler.QuestDetails;
+    return Connection->GetState() == EWowSessionState::WorldInGame &&
+        Packet.QuestId == CurrentQuest.QuestId && Packet.QuestGiverGuid == CurrentQuest.QuestGiverGuid &&
+        Packet.RequestedItems.IsSet() == CurrentQuest.RequestedItems.IsSet();
+}
+
+bool SWowQuestDialog::CanContinueQuest() const
+{
+    const auto* Connection = ItemConnection.Get();
+    return Connection && CanSubmitQuestDecision() && FPlatformTime::Seconds() >= QuestProgressRetryAt &&
+        Connection->PacketHandler.EntityManager.CanCompleteQuestRequest(CurrentQuest);
 }
 
 void SWowQuestDialog::ShowGossipConfirmation(const FString& Text, uint32 Money, FSimpleDelegate OnAccept)
@@ -1068,8 +1159,7 @@ void SWowQuestDialog::RefreshContent()
         ButtonArea->AddSlot().AutoWidth().VAlign(VAlign_Bottom)
             [PanelButton(Text,Action,120,false, TAttribute<bool>::CreateLambda([this,bProgress]
             {
-                return !bProgress || (ItemConnection.IsValid() &&
-                    ItemConnection->PacketHandler.EntityManager.CanCompleteQuestRequest(CurrentQuest));
+                return !bProgress || CanContinueQuest();
             }))];
         ButtonArea->AddSlot().FillWidth(1)[SNew(SSpacer)];
         ButtonArea->AddSlot().AutoWidth().VAlign(VAlign_Top)
@@ -1083,43 +1173,40 @@ void SWowQuestDialog::RefreshContent()
                 TAttribute<bool>::CreateLambda([this] { return !OfferGradient.IsValid(); }))];
         ButtonArea->AddSlot().FillWidth(1)[SNew(SSpacer)];
         if (!CurrentQuest.bAutoAccepted)
-            ButtonArea->AddSlot().AutoWidth()[PanelButton(TEXT("Decline"),FOnClicked::CreateSP(this,&SWowQuestDialog::OnDeclineClicked))];
+            ButtonArea->AddSlot().AutoWidth()[PanelButton(TEXT("Decline"),FOnClicked::CreateSP(this,&SWowQuestDialog::DeclineCurrentQuest))];
     }
 }
 
 FReply SWowQuestDialog::OnAcceptClicked()
 {
-    if (IsConfirming() || bIsRewardDialog || CurrentQuest.RequestedItems.IsSet() ||
-        !CurrentQuest.QuestId || OfferGradient.IsValid()) return FReply::Handled();
-    if (!CurrentQuest.bAutoAccepted && bPvPQuestNeedsConfirmation)
+    if (!CanSubmitQuestDecision() || bIsRewardDialog || CurrentQuest.RequestedItems.IsSet() || OfferGradient.IsValid())
+        return FReply::Handled();
+    if (CurrentQuest.bAutoAccepted)
+    {
+        bQuestDecisionSubmitted = true;
+        if (CurrentQuest.DividerGuid) OnQuestDecline.ExecuteIfBound();
+        CloseDialog();
+    }
+    else if (bPvPQuestNeedsConfirmation)
     {
         ShowQuestConfirmation(EQuestConfirmationAction::Accept);
-        return FReply::Handled();
     }
-    // QuestFrameDetailPanel uses its single Accept button to dismiss an
-    // auto-accepted quest. The server has already written the journal slot.
-    if (!CurrentQuest.bAutoAccepted && OnQuestAccept.IsBound())
-    {
-        OnQuestAccept.Execute(CurrentQuest.QuestGiverGuid, CurrentQuest.QuestId);
-    }
-    else if (CurrentQuest.bAutoAccepted && CurrentQuest.DividerGuid)
-    {
-        // Stock HideUIPanel closes an already accepted offer and releases its divider.
-        OnQuestDecline.ExecuteIfBound();
-    }
-    CloseDialog();
+    else SubmitQuestDecision(EQuestConfirmationAction::Accept);
     return FReply::Handled();
 }
 
 FReply SWowQuestDialog::OnContinueClicked()
 {
-    if (ItemConnection.IsValid() && ItemConnection->PacketHandler.EntityManager.CanCompleteQuestRequest(CurrentQuest))
+    if (OnQuestContinue.IsBound() && CanContinueQuest() &&
+        WowQuestDialogActions::TryBeginProgressRequest(FPlatformTime::Seconds(), QuestProgressRetryAt))
         OnQuestContinue.ExecuteIfBound(CurrentQuest.QuestGiverGuid, CurrentQuest.QuestId);
     return FReply::Handled();
 }
 
 FReply SWowQuestDialog::OnDeclineClicked()
 {
+    if (!GetVisibility().IsVisible() || bQuestDecisionSubmitted) return FReply::Handled();
+    bQuestDecisionSubmitted = true;
     if (OnQuestDecline.IsBound())
     {
         OnQuestDecline.Execute();
@@ -1130,11 +1217,10 @@ FReply SWowQuestDialog::OnDeclineClicked()
 
 FReply SWowQuestDialog::OnCompleteClicked()
 {
-    if (IsConfirming() || !bIsRewardDialog || !CurrentQuest.QuestId) return FReply::Handled();
+    if (!CanSubmitQuestDecision() || !bIsRewardDialog) return FReply::Handled();
     if (!CurrentQuest.ChoiceRewards.IsEmpty() && !CurrentQuest.ChoiceRewards.IsValidIndex(SelectedRewardChoice))
     {
-        if (ItemUI.IsValid() && ItemUI->GetEventSystem())
-            ItemUI->GetEventSystem()->FireEvent(TEXT("UI_ERROR_MESSAGE"),{Label(TEXT("ERR_QUEST_MUST_CHOOSE"),TEXT("You must choose a reward."))});
+        WowQuestDialogActions::ReportError(ItemUI.IsValid() ? ItemUI->GetEventSystem() : nullptr, TEXT("ERR_QUEST_MUST_CHOOSE"));
         return FReply::Handled();
     }
     if (CurrentQuest.RequiredMoney)
@@ -1142,8 +1228,7 @@ FReply SWowQuestDialog::OnCompleteClicked()
         ShowQuestConfirmation(EQuestConfirmationAction::Complete);
         return FReply::Handled();
     }
-    OnQuestComplete.ExecuteIfBound(CurrentQuest.QuestGiverGuid, CurrentQuest.QuestId, SelectedRewardChoice);
-    CloseDialog();
+    SubmitQuestDecision(EQuestConfirmationAction::Complete);
     return FReply::Handled();
 }
 
@@ -1163,19 +1248,32 @@ void SWowQuestDialog::ShowQuestConfirmation(EQuestConfirmationAction Action)
 
 void SWowQuestDialog::SubmitConfirmedQuest(EQuestConfirmationAction Action, uint64 InitialTarget)
 {
+    const auto* Connection = ItemConnection.Get();
+    if (!CanSubmitQuestDecision() || (Connection && uint64(Connection->GetTargetGuid()) != InitialTarget))
+    {
+        CloseDialog();
+        return;
+    }
+    SubmitQuestDecision(Action);
+}
+
+void SWowQuestDialog::SubmitQuestDecision(EQuestConfirmationAction Action)
+{
     const uint64 Giver = CurrentQuest.QuestGiverGuid;
     const uint32 Quest = CurrentQuest.QuestId;
     const int32 Reward = SelectedRewardChoice;
-    if (const auto* Connection = ItemConnection.Get())
+    if (Action == EQuestConfirmationAction::Complete && CurrentQuest.RequiredMoney)
     {
-        const auto& Offer = Connection->PacketHandler.QuestDetails;
-        if (Connection->GetState() != EWowSessionState::WorldInGame || uint64(Connection->GetTargetGuid()) != InitialTarget ||
-            Offer.QuestGiverGuid != Giver || Offer.QuestId != Quest)
+        const auto* Connection = ItemConnection.Get();
+        const auto* Player = Connection ? Connection->PacketHandler.EntityManager.GetLocalPlayer() : nullptr;
+        if (Connection && (!Player || Player->GetCoinage() < CurrentQuest.RequiredMoney))
         {
-            CloseDialog();
+            WowQuestDialogActions::ReportError(ItemUI.IsValid() ? ItemUI->GetEventSystem() : nullptr,
+                TEXT("ERR_QUEST_FAILED_NOT_ENOUGH_MONEY"));
             return;
         }
     }
+    bQuestDecisionSubmitted = true;
     CloseDialog();
     if (Action == EQuestConfirmationAction::Complete)
         OnQuestComplete.ExecuteIfBound(Giver, Quest, Reward);

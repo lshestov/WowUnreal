@@ -9,6 +9,7 @@
 #include "WowSavedVariables.h"
 #include "WowUiText.h"
 #include "WowMapUi.h"
+#include "WowQuestDialogActions.h"
 #include "WowQuestDialogText.h"
 #include "WowQuestMenuUi.h"
 #include "WowQuestMenuReadiness.h"
@@ -475,6 +476,23 @@ const FWowGossipMenu* ShownQuestMenu(const FWowLuaContext* Context, bool bQuestL
     if (!Context || !Context->ShownQuestMenuRevision || !Context->ConnectionManager) return nullptr;
     const auto& Menu = Context->ConnectionManager->PacketHandler.GossipMenu;
     return Menu.Guid && Menu.Revision == Context->ShownQuestMenuRevision && Menu.bQuestList == bQuestList ? &Menu : nullptr;
+}
+
+TSharedPtr<SWowQuestDialog> QuestActionWidget(lua_State* L, bool bAllowGreeting = false)
+{
+    const auto* Context = WowLuaApi::GetContext(L);
+    if (QuestDialog(Context)) return Context->ShownQuestDialogWidget.Pin();
+    if (bAllowGreeting && ShownQuestMenu(Context, true)) return Context->ShownQuestMenuWidget.Pin();
+    return nullptr;
+}
+
+int RequestQuestReward(lua_State* L)
+{
+    const double Row = lua_isnumber(L, 1) ? lua_tonumber(L, 1) : 0.0;
+    const int32 Choice = FMath::IsFinite(Row) && Row >= 0.0 && Row < double(MAX_int32) ? int32(Row) - 1 : MAX_int32;
+    bool bValidChoice = true;
+    if (const auto Dialog = QuestActionWidget(L)) bValidChoice = Dialog->RequestQuestReward(Choice);
+    return bValidChoice ? 0 : luaL_error(L, "Invalid reward choice in GetQuestReward([choice])");
 }
 
 const FWowGossipQuest* FindQuestMenuRow(lua_State* L, bool bActive, bool bQuestList = true)
@@ -1177,6 +1195,42 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
             Quest ? Quest->QuestGiverGuid : Menu->Guid) : nullptr;
         if (Material) lua_pushstring(S, TCHAR_TO_UTF8(**Material)); else lua_pushnil(S);
         return 1;
+    });
+    RegisterPanel(L,"QuestFlagsPVP",[](lua_State* S)->int {
+        const auto* Context = GetContext(S);
+        const auto* Quest = QuestDialog(Context);
+        PushQuestMenuFlag(S, Quest && WowQuestDialogActions::FlagsPvP(*Quest,
+            WowQuestDialogActions::IsPvPRealm(Context->ConnectionManager)));
+        return 1;
+    });
+    RegisterPanel(L,"QuestGetAutoAccept",[](lua_State* S)->int {
+        const auto* Quest = QuestDialog(GetContext(S));
+        PushQuestMenuFlag(S, Quest && WowQuestDialogActions::AutoAccepts(*Quest));
+        return 1;
+    });
+    RegisterPanel(L,"AcceptQuest",[](lua_State* S)->int {
+        if (const auto Dialog = QuestActionWidget(S)) Dialog->AcceptCurrentQuest();
+        return 0;
+    });
+    RegisterPanel(L,"CompleteQuest",[](lua_State* S)->int {
+        if (const auto Dialog = QuestActionWidget(S)) Dialog->ContinueCurrentQuest();
+        return 0;
+    });
+    const auto DismissQuest = [](lua_State* S)->int {
+        if (const auto Dialog = QuestActionWidget(S, true)) Dialog->DismissCurrentQuest();
+        return 0;
+    };
+    RegisterPanel(L,"CloseQuest",DismissQuest);
+    RegisterPanel(L,"DeclineQuest",[](lua_State* S)->int {
+        if (const auto Dialog = QuestActionWidget(S, true)) Dialog->DeclineCurrentQuest();
+        return 0;
+    });
+    RegisterPanel(L,"GetQuestReward",RequestQuestReward);
+    RegisterPanel(L,"QuestChooseRewardError",[](lua_State* S)->int {
+        const auto* Context = GetContext(S);
+        if (QuestDialog(Context) && Context->bQuestRewardPage)
+            WowQuestDialogActions::ReportError(Context->EventSystem, TEXT("ERR_QUEST_MUST_CHOOSE"));
+        return 0;
     });
     RegisterPanel(L,"GetNumQuestChoices",[](lua_State* S)->int { return PushQuestDialogItemCount(S, "choice"); });
     RegisterPanel(L,"GetNumQuestItems",[](lua_State* S)->int { return PushQuestDialogItemCount(S, "required", true); });

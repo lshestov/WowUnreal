@@ -122,12 +122,16 @@ bool FHudQuestDialogConditions::RunTest(const FString&)
 
     const auto Button = FindQuestConditionContinue(Dialog);
     if (!TestTrue(TEXT("Find the native Continue button"), Button.IsValid())) return false;
-    const auto ContinueEnabled = [&Button]
+    const auto ContinueEnabled = [&Dialog]
     {
+        const auto Current = FindQuestConditionContinue(Dialog);
+        if (!Current) return false;
         // A detached test widget has no Slate invalidation root to refresh bound attributes.
-        FSlateAttributeMetaData::UpdateAllAttributes(*Button, FSlateAttributeMetaData::EInvalidationPermission::AllowInvalidation);
-        return Button->IsEnabled();
+        FSlateAttributeMetaData::UpdateAllAttributes(*Current, FSlateAttributeMetaData::EInvalidationPermission::AllowInvalidation);
+        return Current->IsEnabled();
     };
+    TestFalse(TEXT("Detached from the world, enough items do not allow submission"), ContinueEnabled());
+    Connection->State = EWowSessionState::WorldInGame;
     TestTrue(TEXT("The current stacks satisfy the request"),
         ContinueEnabled() && Lua.ExecuteString(TEXT(
             "assert(IsQuestCompletable()==1 and GetQuestMoneyToGet()==90 and GetRewardMoney()==0 and GetRewardXP()==0)")));
@@ -138,12 +142,18 @@ bool FHudQuestDialogConditions::RunTest(const FString&)
         !ContinueEnabled() && Lua.ExecuteString(TEXT(
             "assert(select('#',IsQuestCompletable())==1 and IsQuestCompletable()==nil)")));
     B.SetField(ItemField::STACK_COUNT, 3);
-    TestTrue(TEXT("Restoring the stack enables the same button"), ContinueEnabled());
+    TestTrue(TEXT("Restoring the stack enables the same button"),
+        FindQuestConditionContinue(Dialog) == Button && ContinueEnabled());
     Button->SimulateClick();
     TestEqual(TEXT("Exactly one valid click reaches the send delegate"), ContinueClicks, 1);
+    Dialog->ContinueCurrentQuest();
+    TestEqual(TEXT("A repeated action cannot resubmit the same pending request"), ContinueClicks, 1);
+    TestFalse(TEXT("Continue waits for the server response"), ContinueEnabled());
 
     Player.SetField(PlayerField::PACK_SLOT_START + 2, 0);
     Player.SetField(PlayerField::BANK_SLOT_START, StackB);
+    Dialog->ShowQuestDetails(Quest);
+    if (!TestTrue(TEXT("A fresh server page recreates the Continue control"), FindQuestConditionContinue(Dialog).IsValid())) return false;
     TestTrue(TEXT("Bank stacks present in the player fields count alongside carried stacks"), ContinueEnabled());
 
     constexpr uint32 ShirtGuid = 104;

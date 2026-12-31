@@ -1,5 +1,5 @@
 {
-  "description": "Use the Westfall Deed from the backpack, accept the quest it opens from the server, and check that the journal and quest item follow the server's response. Also check the stock-format Lua reads at the matching quest page and after close.",
+  "description": "Use the Westfall Deed from the backpack, accept the quest it opens from the server, and check that the journal and quest item follow the server's response. Also check the stock-format Lua reads at the matching quest page and after close. Check the painted source caption and the questnpc token before, during and after the offer.",
   "qaClass": 1,
   "qaLevel": 10,
   "qaGm": true,
@@ -46,6 +46,10 @@
       "timeout": 140
     },
     {
+      "op": "lua",
+      "code": "assert(UnitName('questnpc')==nil and UnitGUID('questnpc')==nil and not UnitExists('questnpc'))"
+    },
+    {
       "op": "wait_floor",
       "timeout": 80
     },
@@ -89,6 +93,16 @@
       "op": "lua"
     },
     {
+      "op": "wait_dialog_text",
+      "tag": "QuestGiverName",
+      "text": "Westfall Deed",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('questnpc')=='Westfall Deed' and UnitGUID('questnpc') and not UnitExists('questnpc'))"
+    },
+    {
       "op": "capture",
       "name": "02-item-opens-quest-offer"
     },
@@ -108,6 +122,10 @@
     {
       "op": "wait_dialog_closed",
       "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('questnpc')==nil and UnitGUID('questnpc')==nil and not UnitExists('questnpc'))"
     },
     {
       "code": "assert(GetTitleText()=='' and GetQuestText()=='' and GetObjectiveText()=='' and GetProgressText()=='' and GetRewardText()=='' and GetQuestBackgroundMaterial()==nil)",

@@ -113,6 +113,12 @@ bool UsesRemoteFootMovement(const FWowEntity& Entity, uint64 ControlledUnitGuid)
         !(Move.MoveFlags2 & WowMovementFlag2::DisableGravity);
 }
 
+bool CanUsePlayerFlightLocomotion(const FWowEntity& Entity)
+{
+    return Entity.IsPlayer() && !Entity.VehicleId && Entity.Movement.TransportSeat < 0
+        && !Entity.Movement.bHasActiveSpline && !Entity.GetField(UnitField::MOUNTDISPLAYID);
+}
+
 FItemUiDbc::FWeaponSequences GetMeleeSequences(const FWowPacketHandler& Handler, const FWowEntity& Entity, bool Offhand = false)
 {
     const uint16 Slot = Offhand ? 1 : 0;
@@ -4594,7 +4600,11 @@ void AWowGameplayController::UpdatePlayerAnimations()
 			}
 			else
 			{
-				AnimController->UpdateLocalPlayerState(PlayerChar, PlayerChar->bIsWalking, bInCombat);
+				const bool bIndependentFlight = PlayerChar->IsPlayerFlying() && Self
+					&& CanUsePlayerFlightLocomotion(*Self);
+				const uint32 FlightFlags = bIndependentFlight
+					? WowMovementFlags::FLYING | PlayerChar->GetHorizontalMovementInputFlags() : 0;
+				AnimController->UpdateLocalPlayerState(PlayerChar, PlayerChar->bIsWalking, bInCombat, int32(FlightFlags));
 			}
 		}
 	}
@@ -4680,7 +4690,9 @@ void AWowGameplayController::UpdateEntityAnimations()
 		if (bEntityInCombat) AnimController->SetCombatReadyAnimation(static_cast<EWowAnimId>(GetMeleeSequences(ConnectionManager->PacketHandler,*Entity).Ready));
 		bool bEntityCasting = false;
 
-		AnimController->UpdateAnimationState(AnimMovement, bEntityInCombat, bEntityCasting);
+		const bool bIndependentFlight = (AnimMovement.MoveFlags & WowMovementFlags::FLYING)
+			&& CanUsePlayerFlightLocomotion(*Entity);
+		AnimController->UpdateAnimationState(AnimMovement, bEntityInCombat, bEntityCasting, bIndependentFlight);
 	}
 }
 

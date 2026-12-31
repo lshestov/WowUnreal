@@ -179,14 +179,16 @@ public:
      * Call this from Tick() or when movement state changes.
      */
     
-    void UpdateAnimationState(const struct FWowMovementInfo& MovementInfo, bool bIsInCombat = false, bool bIsCasting = false);
+    void UpdateAnimationState(const struct FWowMovementInfo& MovementInfo, bool bIsInCombat = false,
+        bool bIsCasting = false, bool bUsePlayerFlightLocomotion = false);
 
     /**
      * Update animation state for local player based on UE5 character movement.
      * Translates UE5 movement component state to WoW animation state.
      */
     UFUNCTION(BlueprintCallable)
-    void UpdateLocalPlayerState(class ACharacter* PlayerCharacter, bool bWalking = false, bool bInCombat = false);
+    void UpdateLocalPlayerState(class ACharacter* PlayerCharacter, bool bWalking = false, bool bInCombat = false,
+        int32 PlayerFlightMovementFlags = 0);
 
     /**
      * Play a specific animation by M2 animation ID.
@@ -296,16 +298,19 @@ protected:
     bool bPlayingOneShot = false;
 
 private:
-    void UpdateLocomotion(EWowAnimState NewState, bool bDescending = false);
+    void UpdateLocomotion(EWowAnimState NewState, bool bDescending = false, bool bPlayerFlight = false);
+    bool bPlayerFlightLocomotion = false;
     bool bServerSpellPose=false;
     uint32 ServerSpellId=0;
     uint8 ServerSpellCounter=0;
     EWowSpellPosePhase ServerSpellPhase=EWowSpellPosePhase::Precast;
     /** Determine animation state from movement info */
-    EWowAnimState DetermineAnimationState(const struct FWowMovementInfo& MovementInfo, bool bIsInCombat, bool bIsCasting) const;
+    EWowAnimState DetermineAnimationState(const struct FWowMovementInfo& MovementInfo, bool bIsInCombat,
+        bool bIsCasting, bool bUsePlayerFlightLocomotion) const;
 
     /** Determine animation state from local player movement */
-    EWowAnimState DetermineLocalPlayerState(class ACharacter* PlayerCharacter, bool bWalking) const;
+    EWowAnimState DetermineLocalPlayerState(class ACharacter* PlayerCharacter, bool bWalking,
+        uint32 PlayerFlightMovementFlags) const;
 
     /** Get the best animation ID for a given state */
     EWowAnimId GetAnimationForState(EWowAnimState State) const;

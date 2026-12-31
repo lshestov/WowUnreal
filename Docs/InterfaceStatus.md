@@ -1275,14 +1275,14 @@ uses the stationary Chopper.
 ### Remaining direct calls after the quest dialog checks
 
 The same 2,796 source fragments contain 17,019 direct calls to 3,957
-names. Of the 289 globals in the first classified list, 122 still
+names. Of the 289 globals in the first classified list, 114 still
 lack functions in this HUD snapshot. Their original classifications
 are useful for choosing tests.
 
 | Original caller classification | Names |
 | --- | ---: |
 | Requires another service or feature | 72 |
-| Uses a different route in this client | 13 |
+| Uses a different route in this client | 5 |
 | Outside the current Windows sample | 25 |
 | Conditional on a specific interaction | 7 |
 | Lua callbacks | 5 |
@@ -1943,6 +1943,42 @@ through `00AB` and applies enchantment 41 to the bracers. The editor
 also checks a replacement spell, a full spellbook update and the
 enchanting service slot in trade. This guards against submitting
 a spell the player no longer knows.
+
+### Quest decisions and the name above the page
+
+Checks 457, 449 and 107 read the painted source caption independently
+of the title in the page body. The headers are Beware of Pterrordax,
+Wanted Poster and Westfall Deed. `UnitName("questnpc")` and
+`UnitGUID("questnpc")` refer to the current source, including items
+and questgiver objects. Those objects keep the book icon. Closing
+the panel clears the token. A party member sending a shared quest
+supplies the name for that offer only.
+
+The active page now serves `QuestFlagsPVP`, `QuestGetAutoAccept`,
+`AcceptQuest`, `CompleteQuest`, `GetQuestReward`, `CloseQuest`,
+`DeclineQuest` and `QuestChooseRewardError`. A submitted decision
+cannot be repeated from the same page. Checks 460–462 cover the fee,
+PvP warning and choice of reward.
+
+- Contributin' To The Cause charges ten gold once. Cancel, Escape
+  and a target change all keep the money. Lua can open the warning
+  and the confirmation button gives consent.
+- Blackriver Brawl adds one entry to the journal after the player
+  confirms. Check 464 verifies an automatically accepted quest in
+  Northshire. An early call during the text reveal and another after
+  closing produce no duplicate acceptance.
+- At Eagan, three calls on the progress page send a single request
+  for the reward offer. An invalid choice leaves the offer open.
+  A valid choice delivers one pair of shoes. The editor checks the
+  three-second manual retry boundary, a stale page and a disconnected
+  session. The live test does not drop the server response.
+
+Check 465 selects Utaik's daily quest from his menu. Declining the
+offer through Lua or the button returns to the same NPC's menu with
+one request each. Closing the third offer dismisses the window
+locally. Check 466 declines a poster offer without using the object
+again. Returning to a menu requires a matching source, list revision
+and selected quest in this implementation.
 
 ## Remaining compatibility work
 

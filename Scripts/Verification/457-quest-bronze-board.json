@@ -1,5 +1,5 @@
 {
-  "description": "Open the real level-55 Beware of Pterrordax board and capture the Bronze page with the original 12340 dialog text.",
+  "description": "Open the real level-55 Beware of Pterrordax board and capture the Bronze page with the original 12340 dialog text. Check the painted source caption and the questnpc token before, during and after the offer.",
   "qaRace": 1,
   "qaClass": 1,
   "qaLevel": 55,
@@ -47,6 +47,10 @@
       "timeout": 140
     },
     {
+      "op": "lua",
+      "code": "assert(UnitName('questnpc')==nil and UnitGUID('questnpc')==nil and not UnitExists('questnpc'))"
+    },
+    {
       "op": "wait_floor",
       "timeout": 60
     },
@@ -79,6 +83,16 @@
       "code": "assert(GetTitleText()=='Beware of Pterrordax' and GetQuestText():find('A skilled fighter',1,true) and GetObjectiveText():find('Kill 10 Frenzied Pterrordax',1,true) and GetProgressText()=='' and GetRewardText()=='' and GetQuestBackgroundMaterial()=='Bronze')"
     },
     {
+      "op": "wait_dialog_text",
+      "tag": "QuestGiverName",
+      "text": "Beware of Pterrordax",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('questnpc')=='Beware of Pterrordax' and UnitGUID('questnpc') and not UnitExists('questnpc'))"
+    },
+    {
       "op": "capture",
       "name": "01-pterrordax-bronze-offer"
     },
@@ -93,6 +107,10 @@
     {
       "op": "wait_dialog_closed",
       "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('questnpc')==nil and UnitGUID('questnpc')==nil and not UnitExists('questnpc'))"
     },
     {
       "op": "lua",

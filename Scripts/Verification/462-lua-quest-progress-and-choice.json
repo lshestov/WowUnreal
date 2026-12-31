@@ -1,0 +1,316 @@
+{
+  "description": "Ask Eagan for the reward through Lua. Keep the offer open on invalid choices and deliver the selected shoes once. Verify item links and the progress and reward text while the dialog is open.",
+  "qaRace": 1,
+  "qaClass": 1,
+  "qaLevel": 10,
+  "qaGm": true,
+  "qaSpawnEntry": 196,
+  "qaSpawnGuid": 79971,
+  "qaSpawnOffset": 4,
+  "qaSpawnStatic": true,
+  "qaVerifyQuestReward": 33,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "required-items-from-realm",
+      "direction": "rx",
+      "opcode": "018B"
+    },
+    {
+      "name": "offer-choices-from-realm",
+      "direction": "rx",
+      "opcode": "018D"
+    },
+    {
+      "name": "quest33-required-does-not-send-chat",
+      "direction": "tx",
+      "opcode": "0095",
+      "phase": "quest33-required",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "quest33-choice-does-not-send-chat",
+      "direction": "tx",
+      "opcode": "0095",
+      "phase": "quest33-choice",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "ordinary-reward-submit",
+      "direction": "tx",
+      "opcode": "018E",
+      "minBytes": 16,
+      "maxBytes": 16,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "quest-completion-receipt",
+      "direction": "rx",
+      "opcode": "0191",
+      "minBytes": 24,
+      "maxBytes": 24,
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "one-progress-request",
+      "phase": "quest66-progress",
+      "direction": "tx",
+      "opcode": "018C",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 12,
+      "maxBytes": 12
+    },
+    {
+      "name": "no-progress-duplicate-in-run",
+      "direction": "tx",
+      "opcode": "018C",
+      "minCount": 1,
+      "maxCount": 1
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "timeout": 140
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 80
+    },
+    {
+      "code": "assert(GetTitleText()=='' and GetQuestText()=='' and GetObjectiveText()=='' and GetProgressText()=='' and GetRewardText()=='' and GetQuestBackgroundMaterial()==nil)",
+      "op": "lua"
+    },
+    {
+      "op": "lua",
+      "code": "function QAQuestReadCounts(required,reward,choice)   assert(select('#',GetNumQuestItems())==1 and GetNumQuestItems()==required)   assert(select('#',GetNumQuestRewards())==1 and GetNumQuestRewards()==reward)   assert(select('#',GetNumQuestChoices())==1 and GetNumQuestChoices()==choice) end function QAQuestReadItem(kind,row,id,expectedCount,expectedQuality,expectedUsable)   local expectedName,_,_,_,_,_,_,_,_,expectedIcon=GetItemInfo(id)   assert(expectedName and expectedIcon)   assert(select('#',GetQuestItemInfo(kind,row))==5)   local name,icon,count,quality,usable=GetQuestItemInfo(kind,row)   assert(name==expectedName and icon==expectedIcon and count==expectedCount and quality==expectedQuality and usable==expectedUsable)   print('QA_QUEST_READ '..kind..' '..id..' '..count..' '..quality..' '..tostring(usable)) end function QAQuestReadClosed(kind)   QAQuestReadCounts(0,0,0)   assert(select('#',GetQuestItemInfo(kind,1))==5)   local name,icon,count,quality,usable=GetQuestItemInfo(kind,1)   assert(name=='' and icon=='Interface\\\\Icons\\\\INV_Misc_QuestionMark' and count==0 and quality==0 and usable==1) end QAQuestReadClosed('required') assert(not pcall(GetQuestItemInfo,'wrong',1)) assert(not pcall(GetQuestItemInfo,'reward',7))"
+    },
+    {
+      "op": "lua",
+      "code": "ClearTarget(); assert(UnitName('player'):match('^Uiq') and not UnitExists('target')); SendChatMessage('.quest add 33','SAY')"
+    },
+    {
+      "op": "wait_quest",
+      "id": 33,
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "ClearTarget(); assert(UnitName('player'):match('^Uiq') and not UnitExists('target')); assert(GetItemCount(50432)==0 and GetItemCount(80)==0 and GetItemCount(6070)==0); SendChatMessage('.additem 50432 8','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(50432)==8",
+      "timeout": 12
+    },
+    {
+      "op": "select_entry",
+      "entry": 196,
+      "timeout": 20
+    },
+    {
+      "op": "approach",
+      "range": 3.75,
+      "timeout": 20
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_menu",
+      "timeout": 12
+    },
+    {
+      "op": "quest",
+      "id": 33,
+      "timeout": 12
+    },
+    {
+      "op": "wait_dialog",
+      "id": 33,
+      "timeout": 12
+    },
+    {
+      "op": "dialog_button",
+      "tag": "QuestRequiredItem0",
+      "click": false,
+      "timeout": 12,
+      "label": "hover-QuestRequiredItem0"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() local name,link=GameTooltip:GetItem(); return GameTooltip:IsVisible() and name=='Diseased Wolf Pelt' and link and link:find('item:50432:',1,true) end)()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QAQuestReadCounts(1,0,0); QAQuestReadItem('required',1,50432,8,-1,1)"
+    },
+    {
+      "op": "lua",
+      "code": "QAQuestLinkExpected='|cffffffff|Hitem:50432:0:0:0:0:0:0:0:10|h[Diseased Wolf Pelt]|h|r'; ChatEdit_ActivateChat(ChatFrame1EditBox); ChatFrame1EditBox:SetText(''); assert(ChatEdit_GetActiveWindow()==ChatFrame1EditBox and ChatFrame1EditBox:HasFocus() and GetModifiedClick('CHATLINK')=='SHIFT-BUTTON1'); print('QA_MOVE quest33-required')"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsShiftKeyDown() and ChatEdit_GetActiveWindow()==ChatFrame1EditBox and ChatFrame1EditBox:HasFocus()",
+      "timeout": 5
+    },
+    {
+      "op": "dialog_button",
+      "tag": "QuestRequiredItem0",
+      "label": "quest33-required",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 12
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not IsShiftKeyDown() and ChatEdit_GetActiveWindow()==ChatFrame1EditBox and ChatFrame1EditBox:HasFocus() and ChatFrame1EditBox:GetText()==' '..QAQuestLinkExpected and GetQuestItemLink('required',1)==QAQuestLinkExpected",
+      "timeout": 8
+    },
+    {
+      "code": "assert(GetTitleText()=='Wolves Across the Border' and GetProgressText():find('Hey '..UnitName('player')..'. How goes the hunt',1,true) and GetQuestText()=='' and GetObjectiveText()=='' and GetRewardText()=='' and GetQuestBackgroundMaterial()==nil)",
+      "op": "lua"
+    },
+    {
+      "op": "capture",
+      "name": "01-required-item-link"
+    },
+    {
+      "op": "lua",
+      "code": "ChatEdit_DeactivateChat(ChatFrame1EditBox); assert(not ChatEdit_GetActiveWindow())"
+    },
+    {
+      "op": "lua",
+      "code": "assert(IsQuestCompletable()==1); print('QA_MOVE quest66-progress'); assert(select('#',CompleteQuest())==0); CompleteQuest(); CompleteQuest()"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemInfo(80) and GetItemInfo(6070)",
+      "timeout": 12
+    },
+    {
+      "op": "dialog_button",
+      "tag": "QuestChoice0",
+      "label": "quest33-plain-select-shoes",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 12
+    },
+    {
+      "op": "dialog_button",
+      "tag": "QuestChoice1",
+      "click": false,
+      "timeout": 12,
+      "label": "hover-QuestChoice1"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "(function() local name,link=GameTooltip:GetItem(); return GameTooltip:IsVisible() and name=='Wolfskin Bracers' and link and link:find('item:6070:',1,true) end)()",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QAQuestReadCounts(0,0,2); QAQuestReadItem('choice',1,80,1,1,1); QAQuestReadItem('choice',2,6070,1,1,1)"
+    },
+    {
+      "op": "lua",
+      "code": "QAQuestChooseErrors=0; local f=CreateFrame('Frame'); f:RegisterEvent('UI_ERROR_MESSAGE'); f:SetScript('OnEvent',function(_,event,message) if message==ERR_QUEST_MUST_CHOOSE then QAQuestChooseErrors=QAQuestChooseErrors+1 end end); QuestChooseRewardError(); assert(not pcall(GetQuestReward,0) and not pcall(GetQuestReward,3))"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAQuestChooseErrors==1",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QAQuestLinkExpected='|cffffffff|Hitem:6070:0:0:0:0:0:0:0:10|h[Wolfskin Bracers]|h|r'; ChatEdit_ActivateChat(ChatFrame1EditBox); ChatFrame1EditBox:SetText(''); assert(ChatEdit_GetActiveWindow()==ChatFrame1EditBox and ChatFrame1EditBox:HasFocus() and GetModifiedClick('CHATLINK')=='SHIFT-BUTTON1'); print('QA_MOVE quest33-choice')"
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "press"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsShiftKeyDown() and ChatEdit_GetActiveWindow()==ChatFrame1EditBox and ChatFrame1EditBox:HasFocus()",
+      "timeout": 5
+    },
+    {
+      "op": "dialog_button",
+      "tag": "QuestChoice1",
+      "label": "quest33-choice",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 12
+    },
+    {
+      "op": "input_key",
+      "name": "LeftShift",
+      "event": "release"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not IsShiftKeyDown() and ChatEdit_GetActiveWindow()==ChatFrame1EditBox and ChatFrame1EditBox:HasFocus() and ChatFrame1EditBox:GetText()==' '..QAQuestLinkExpected and GetQuestItemLink('choice',2)==QAQuestLinkExpected",
+      "timeout": 8
+    },
+    {
+      "code": "assert(GetTitleText()=='Wolves Across the Border' and GetRewardText():find(\"'Twas a grim task\",1,true) and GetQuestText()=='' and GetObjectiveText()=='' and GetProgressText()=='' and GetQuestBackgroundMaterial()==nil)",
+      "op": "lua"
+    },
+    {
+      "op": "capture",
+      "name": "02-choice-link-with-shoes-selected"
+    },
+    {
+      "op": "lua",
+      "code": "ChatEdit_DeactivateChat(ChatFrame1EditBox); assert(not ChatEdit_GetActiveWindow())"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE quest33-complete')"
+    },
+    {
+      "op": "lua",
+      "code": "assert(select('#',GetQuestReward(1))==0); GetQuestReward(2); CompleteQuest()"
+    },
+    {
+      "op": "wait_quest_removed",
+      "id": 33,
+      "timeout": 15
+    },
+    {
+      "code": "assert(GetTitleText()=='' and GetQuestText()=='' and GetObjectiveText()=='' and GetProgressText()=='' and GetRewardText()=='' and GetQuestBackgroundMaterial()==nil)",
+      "op": "lua"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(80)==1 and GetItemCount(6070)==0 and not GetQuestItemLink('choice',2)",
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QAQuestReadClosed('choice')"
+    },
+    {
+      "op": "capture",
+      "name": "03-shoes-awarded"
+    }
+  ]
+}

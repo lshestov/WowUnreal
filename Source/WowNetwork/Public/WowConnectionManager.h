@@ -534,6 +534,7 @@ private:
     friend class FIdleWowGuildBankLogRefreshTest;
     friend class FIdleWowGuildBankAdministrationTest;
     friend class FWowQuestWorldItemTargetTest;
+    friend class FHudQuestDialogConditions;
     friend class FWowDuelCommandsTest;
     friend class FWowAutoUnstuckTest;
     friend class FWowHelpLagReportTest;

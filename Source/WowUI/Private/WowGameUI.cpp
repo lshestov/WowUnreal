@@ -1,5 +1,6 @@
 #include "WowGameUI.h"
 #include "WowUiText.h"
+#include "WowQuestDialogActions.h"
 #include "WowQuestDialogText.h"
 #include "WowQuestMenuReadiness.h"
 #include "Formats/Dbc/DbcStore.h"
@@ -63,8 +64,7 @@ bool UWowGameUI::CloseActiveWindow()
     if (QuestDialog.IsValid() && QuestDialog->GetVisibility().IsVisible())
     {
         if (QuestDialog->CancelConfirmation()) return true;
-        OnQuestDecline();
-        HideQuestDialog();
+        QuestDialog->DismissCurrentQuest();
         return true;
     }
     return false;
@@ -150,15 +150,15 @@ void UWowGameUI::PrepareQuestDialog(uint64 Guid, const FWowQuestDetails* Details
     FString Name;
     if (Packets)
     {
-        if (const auto* Member = Packets->GroupInfo.FindMember(Guid)) Name = Member->Name;
-        if (Name.IsEmpty()) Name = Packets->PlayerNameCache.FindRef(Guid);
-        if (Name.IsEmpty() && Entity)
+        if (Entity && !Entity->IsUnit())
         {
-            if (Entity->IsItem())
-            {
-                if (const auto* Item = Packets->ItemTemplates.Find(Entity->Entry)) Name = Item->Name;
-            }
-            else Name = Packets->CreatureNameCache.FindRef(Entity->Entry);
+            if (const auto* ObjectName = WowQuestDialogText::ObjectName(*Packets, *Entity)) Name = *ObjectName;
+        }
+        else
+        {
+            if (const auto* Member = Packets->GroupInfo.FindMember(Guid)) Name = Member->Name;
+            if (Name.IsEmpty()) Name = Packets->PlayerNameCache.FindRef(Guid);
+            if (Name.IsEmpty() && Entity) Name = Packets->CreatureNameCache.FindRef(Entity->Entry);
         }
     }
     const auto* Material = Packets && (Details || bQuestList) ? WowQuestDialogText::BackgroundMaterial(*Packets, Guid) : nullptr;
@@ -173,14 +173,7 @@ void UWowGameUI::ShowQuestDialog(const FWowQuestDetails& QuestDetails)
     PrepareQuestDialog(Sharer ? Sharer : QuestDetails.QuestGiverGuid, &QuestDetails);
     if (QuestDialog.IsValid())
     {
-        bool bPvPRealm = false;
-        if (ConnectionManager)
-        {
-            const auto& Realms = ConnectionManager->GetCachedRealms();
-            if (const auto* Realm = Realms.FindByPredicate([this](const auto& Entry)
-                { return Entry.Name == ConnectionManager->GetRealmName(); }))
-                bPvPRealm = Realm->Type == 1 || Realm->Type == 8;
-        }
+        const bool bPvPRealm = WowQuestDialogActions::IsPvPRealm(ConnectionManager);
         QuestDialog->ShowQuestDetails(FormatQuest(QuestDetails,ConnectionManager), bPvPRealm);
         UE_LOG(LogWowGameUI, Log, TEXT("Showing quest dialog"));
     }

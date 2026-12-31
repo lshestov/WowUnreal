@@ -157,6 +157,8 @@ The [Windows results](Docs/IsolatedInteractions.md#verified-builds) cover 22 ses
 - [x] [Filter clocks](Docs/WorldGlowAndEmitters.md#mist-and-netherworld-animation-clocks) — pause mist while hidden, restart the blend and retain the Netherworld motion phase through reapplication.
 - [ ] Compare the Netherworld and mist filters with the original's animated passes and check HDR appearance on a calibrated display.
 - [x] [Flying mounts](Docs/CameraAndMaterialsVerification.md#takeoff-and-hover) — match the server ascent rate, play the takeoff once, measure stable hover and sample the upper and lower wing positions at similar altitude.
+- [x] [Player flight without a mount](Docs/WorldAndControlChecks.md#player-flight-without-a-mount). Verify standing, running, hovering and directional clips, flight revocation, actual swimming and the mounted control.
+- [ ] Compare unmounted flight from a second player's camera and check other character forms with different sets of M2 animations.
 - [x] [Waterline camera](Docs/CameraAndMaterialsVerification.md#manual-pitch-at-the-waterline) — constrain the view on either side of the liquid during manual pitch, preserve solid obstacles and recover full zoom.
 - [x] [Water between two dry endpoints and vehicle seats](Docs/CameraAndMaterialsVerification.md#manual-pitch-at-the-waterline) — trace the physical liquid triangles, test both sides of the shore and recover the original on-foot zoom after a vehicle exit.
 - [x] [Sloped WMO and transition timing](Docs/CameraAndMaterialsVerification.md#sloped-wmo-and-transition-timing) — measure a real Blackrock quad and check liquid type and waves on consecutive frames at both crossings.
@@ -391,7 +393,8 @@ Use the smallest check that distinguishes the fix from the known failure. Reuse 
 - [x] [Check the initial item query, level cap and turn-in](Docs/InterfaceStatus.md#quest-offers-and-changing-requirements). Verify uncached and resolved fixed rewards, the actual coin increase at the cap and the same Continue button as an item leaves and returns.
 - [x] [Quest menus and paid options](Docs/InterfaceStatus.md#quest-menus-and-paid-options). Check low-level and daily markers, progress, selections from Lua, duplicate input, insufficient funds, cancellation and a confirmed charge.
 - [x] [Quest pages and trainer portraits](Docs/InterfaceStatus.md#quest-pages-and-trainer-portraits). Check offer, progress and reward text, Bronze and parchment pages and the trainer portrait after gossip closes.
-- [ ] Resolve the quest giver's name on object and item pages, including the stock questnpc token. Check both the list and the detail page on a poster.
+- [x] [Quest decisions and the name above the page](Docs/InterfaceStatus.md#quest-decisions-and-the-name-above-the-page). Resolve a board, an item and a shared quest separately. Keep the native confirmations for PvP and payments, and send a reward decision once.
+- [ ] Compare declining offers without a preceding gossip list and cancelling progress or reward pages across different giver types. Exercise manual retry after an actual missing reward response.
 - [ ] Check the first-login cinematic with an unplayed character. The regular QA character skips this path. Verify camera start, skip, completion and return to player control.
 - [ ] Continue the [classified inventory](Docs/InterfaceStatus.md#classifying-the-remaining-framexml-calls) and compare stock Lua helpers, item links and chat formatting with build 12340.
 - [x] [Ground spell indicators](Docs/InterfaceStatus.md#ground-spell-indicators) show the radius and range on terrain and inn floors. Compare the pet spell on open ground with a cast by the rock and record the actual server response. Keep vehicle range and liquid surfaces for a separate check.

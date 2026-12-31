@@ -25,6 +25,7 @@ public:
 #endif
     bool PlayM2GameObjectState(int32 AnimationId, bool bInitial);
     bool HasM2GameObjectReferencePose(int32 AnimationId) const;
+    void UseM2ReferencePose();
     bool SetM2KeyBoneLoop(uint64 Owner, int32 KeyBoneId, int32 AnimationId);
     void ClearM2KeyBoneLoop(uint64 Owner);
     int32 GetM2AnimationId() const;

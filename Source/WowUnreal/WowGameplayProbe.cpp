@@ -2287,7 +2287,10 @@ struct FWowGameplayProbe
         };
         if (InspectText)
         {
-            const auto Found = FindVisibleWidget(Dialog.ToSharedRef(), MatchesText);
+            const auto Found = FindVisibleWidget(Dialog.ToSharedRef(), [&](SWidget& Widget)
+            {
+                return (Tag.IsEmpty() || Widget.GetTag() == FName(*Tag)) && MatchesText(Widget);
+            });
             if (!Found) return false;
             bool ExpectedEnabled;
             if (Step.TryGetBoolField(TEXT("enabled"), ExpectedEnabled))

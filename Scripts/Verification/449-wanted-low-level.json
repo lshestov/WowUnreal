@@ -1,5 +1,5 @@
 {
-  "description": "At character level 28, inspect the visible level-21 Wanted Poster quest row and open its original offer by clicking the rendered label.",
+  "description": "At character level 28, inspect the visible level-21 Wanted Poster quest row and open its original offer by clicking the rendered label. Check the painted source caption and the questnpc token before, during and after the offer.",
   "qaRace": 5,
   "qaClass": 1,
   "qaLevel": 28,
@@ -68,6 +68,10 @@
       "timeout": 110
     },
     {
+      "op": "lua",
+      "code": "assert(UnitName('questnpc')==nil and UnitGUID('questnpc')==nil and not UnitExists('questnpc'))"
+    },
+    {
       "op": "wait_floor",
       "timeout": 50
     },
@@ -101,6 +105,16 @@
       "code": "assert(GetNumGossipAvailableQuests()==1 and select('#',GetGossipAvailableQuests())==5); local title,level,trivial,daily,repeatable=GetGossipAvailableQuests(); assert(title=='Wanted: Knucklerot and Luzran' and level==21 and trivial==1 and daily==nil and repeatable==nil and not UnitExists('target'))"
     },
     {
+      "op": "wait_dialog_text",
+      "tag": "QuestGiverName",
+      "text": "Wanted Poster",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('questnpc')==nil and UnitGUID('questnpc')==nil and not UnitExists('questnpc')); assert(UnitName('npc')=='Wanted Poster' and UnitGUID('npc') and not UnitExists('npc')); QAWantedPoster=UnitGUID('npc')"
+    },
+    {
       "op": "capture",
       "name": "01-poster-low-level-row"
     },
@@ -131,6 +145,16 @@
       "code": "assert(GetNumGossipAvailableQuests()==0 and select('#',GetGossipAvailableQuests())==0)"
     },
     {
+      "op": "wait_dialog_text",
+      "tag": "QuestGiverName",
+      "text": "Wanted Poster",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('questnpc')=='Wanted Poster' and UnitGUID('questnpc') and not UnitExists('questnpc') and UnitGUID('questnpc')==QAWantedPoster)"
+    },
+    {
       "op": "capture",
       "name": "02-original-wanted-quest-offer"
     },
@@ -145,6 +169,10 @@
     {
       "op": "wait_dialog_closed",
       "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('questnpc')==nil and UnitGUID('questnpc')==nil and not UnitExists('questnpc'))"
     }
   ]
 }

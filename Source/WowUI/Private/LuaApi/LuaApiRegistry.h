@@ -137,6 +137,7 @@ struct FWowLuaContext
     TArray<uint64> ArenaOpponents;
     bool bQuestDialogActive = false;
     bool bQuestRewardPage = false;
+    TWeakPtr<class SWowQuestDialog> ShownQuestDialogWidget;
     uint64 ShownQuestMenuRevision = 0;
     TWeakPtr<class SWowQuestDialog> ShownQuestMenuWidget;
     uint64 StableSelectedPetGuid = 0;

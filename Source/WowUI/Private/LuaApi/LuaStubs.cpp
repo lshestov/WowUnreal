@@ -11,6 +11,7 @@
 #include "WowEventSystem.h"
 #include "WowChatColors.h"
 #include "WowChatLanguage.h"
+#include "WowQuestDialogText.h"
 #include "Coord/WowCoordinate.h"
 #include "Formats/Dbc/DbcStore.h"
 #include "Formats/Dbc/SpellDbc.h"
@@ -312,6 +313,21 @@ static uint64 ResolveDirectUnitGuid(const FWowLuaContext* Ctx, const FString& Un
     return 0;
 }
 
+static uint64 ResolveQuestNpcGuid(const FWowLuaContext* Context)
+{
+    if (!Context || !Context->ConnectionManager || !Context->EntityManager) return 0;
+    const auto& Handler = Context->ConnectionManager->PacketHandler;
+    if (Context->bQuestDialogActive && Handler.QuestDetails.QuestId)
+    {
+        const auto& Quest = Handler.QuestDetails;
+        // A different pending share can leave a divider on an ordinary NPC offer.
+        const uint64 Sharer = Quest.GetSharingPlayer(Handler.EntityManager.LocalPlayerGuid);
+        return Sharer ? Sharer : Quest.QuestGiverGuid;
+    }
+    const auto& Menu = Handler.GossipMenu;
+    return Menu.bQuestList && Menu.Revision && Menu.Revision == Context->ShownQuestMenuRevision ? Menu.Guid : 0;
+}
+
 static uint64 ResolveUnitGuidToken(const FWowLuaContext* Ctx, const FString& UnitToken, bool bAllowNameFallback = true)
 {
     if (!Ctx || UnitToken.IsEmpty())
@@ -324,6 +340,13 @@ static uint64 ResolveUnitGuidToken(const FWowLuaContext* Ctx, const FString& Uni
         const uint64 Guid = Ctx->EntityManager ? Ctx->EntityManager->GetLocalPetGuid() : 0;
         // The entity can disappear before the server clears the owner's GUID.
         return Guid && Ctx->EntityManager->FindUnit(Guid) ? Guid : 0;
+    }
+
+    if (UnitToken.Equals(TEXT("questnpc"), ESearchCase::IgnoreCase))
+    {
+        const uint64 Guid = ResolveQuestNpcGuid(Ctx);
+        const auto* Unit = Guid && Ctx->ConnectionManager ? Ctx->ConnectionManager->PacketHandler.FindUiUnit(Guid) : nullptr;
+        return Unit && Unit->IsUnit() ? Guid : 0;
     }
 
     if (const uint64 DirectGuid = ResolveDirectUnitGuid(Ctx, UnitToken, bAllowNameFallback))
@@ -813,10 +836,9 @@ static int L_GetPlayerMapPosition(lua_State* L)
 }
 
 // ─── Unit API ─────────────────────────────────────────────────────────────────
-static int L_UnitName(lua_State* L)
+static int PushUnitName(lua_State* L, const char* unit, bool bQuestNpc)
 {
     FWowLuaContext* Ctx = WowLuaApi::GetContext(L);
-    const char* unit = luaL_optstring(L, 1, "player");
 
     if (strcmp(unit, "player") == 0 && Ctx && Ctx->ConnectionManager)
     {
@@ -828,7 +850,7 @@ static int L_UnitName(lua_State* L)
         }
     }
 
-    uint64 Guid = ResolveUnitGuid(L);
+    const uint64 Guid = bQuestNpc ? ResolveQuestNpcGuid(Ctx) : ResolveUnitGuid(L);
     if (Guid != 0 && Ctx && Ctx->ConnectionManager)
     {
         // Check player name cache first
@@ -849,7 +871,10 @@ static int L_UnitName(lua_State* L)
         FWowEntity* Entity = Ctx->EntityManager->Find(Guid);
         if (Entity && !Entity->IsUnit())
         {
-            lua_pushnil(L);
+            const auto* Name = WowQuestDialogText::ObjectName(Ctx->ConnectionManager->PacketHandler, *Entity);
+            if (Name) lua_pushstring(L, TCHAR_TO_UTF8(**Name));
+            else if (Entity->IsGameObject()) lua_pushliteral(L, "");
+            else lua_pushnil(L);
             return 1;
         }
         if (Entity && !Entity->IsPlayer())
@@ -881,6 +906,16 @@ static int L_UnitName(lua_State* L)
         lua_pushnil(L);
     }
     return 1;
+}
+
+static int L_UnitName(lua_State* L)
+{
+    const char* Token = luaL_optstring(L, 1, "player");
+    const bool bQuestNpc = FCStringAnsi::Stricmp(Token, "questnpc") == 0;
+    const int Results = PushUnitName(L, Token, bQuestNpc);
+    if (!bQuestNpc) return Results;
+    lua_pushnil(L);
+    return Results + 1;
 }
 
 static int L_UnitLevel(lua_State* L)
@@ -1094,15 +1129,25 @@ static int L_UnitExists(lua_State* L)
     // A cached player name may select a GUID before the first object update.
     // The target frame cannot read unit fields until the unit is visible.
     const char* Token = lua_tostring(L, 1);
+    if (Token && FCStringAnsi::Stricmp(Token, "questnpc") == 0)
+    {
+        if (Guid) lua_pushinteger(L, 1);
+        else lua_pushnil(L);
+        return 1;
+    }
     if (Guid && Token && !FCStringAnsi::Stricmp(Token, "target") && !ResolveUnit(L))
         Guid = 0;
+    if (Guid && Token && !FCStringAnsi::Stricmp(Token, "npc"))
+        if (const auto* Entity = ResolveUnit(L); Entity && !Entity->IsUnit()) Guid = 0;
     lua_pushboolean(L, Guid != 0 ? 1 : 0);
     return 1;
 }
 
 static int L_UnitGUID(lua_State* L)
 {
-    const uint64 Guid=ResolveUnitGuid(L);
+    const char* Token = luaL_optstring(L, 1, "player");
+    const uint64 Guid = FCStringAnsi::Stricmp(Token, "questnpc") == 0
+        ? ResolveQuestNpcGuid(WowLuaApi::GetContext(L)) : ResolveUnitGuid(L);
     if (Guid)
     {
         char buf[32];

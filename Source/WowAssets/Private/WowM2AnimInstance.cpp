@@ -250,6 +250,12 @@ bool UWowM2AnimInstance::PlayM2GameObjectState(int32 AnimationId, bool bInitial)
     return true;
 }
 
+void UWowM2AnimInstance::UseM2ReferencePose()
+{
+    if (TrackIndex != INDEX_NONE || ReferenceSequenceIndex != INDEX_NONE)
+        SetPrimaryClip(INDEX_NONE, INDEX_NONE, true, 0.f);
+}
+
 void UWowM2AnimInstance::SetPrimaryClip(int32 Clip, int32 ReferenceSequence, bool bLooping, float StartProgress, bool bBlend)
 {
     TArray<FTransform> Previous;

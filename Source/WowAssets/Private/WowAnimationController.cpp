@@ -24,6 +24,7 @@ void UWowAnimationController::InitializeRuntime(USkeletalMeshComponent* InMeshCo
     CurrentAnimation = nullptr;
     CurrentState = EWowAnimState::Idle;
     bJumpAirborne = false;
+    bPlayerFlightLocomotion = false;
     bPlayingOneShot = false;
     bServerSpellPose=false;
     if (!MeshComponent || !RuntimeModel || !RuntimeModel->HasAnimationData()) return;
@@ -59,6 +60,7 @@ void UWowAnimationController::Initialize(USkeletalMeshComponent* InMeshComponent
     MeshComponent = InMeshComponent;
     RuntimeInstance = nullptr;
     RuntimeModel.Reset();
+    bPlayerFlightLocomotion = false;
     AnimationCache.Empty();
 
     if (!MeshComponent)
@@ -127,24 +129,43 @@ namespace
         if (bRight) return EWowAnimState::SwimmingRight;
         return bBackward ? EWowAnimState::SwimmingBackwards : EWowAnimState::Swimming;
     }
+
+    bool HasDirectionalMovement(uint32 Flags)
+    {
+        return (Flags & (WowMovementFlags::FORWARD | WowMovementFlags::BACKWARD |
+            WowMovementFlags::STRAFE_LEFT | WowMovementFlags::STRAFE_RIGHT)) != 0;
+    }
+
+    EWowAnimState PlayerFlightAnimation(uint32 Flags)
+    {
+        // 12340 uses the SwimIdle sequence for hovering and pure vertical input.
+        if (!HasDirectionalMovement(Flags)) return EWowAnimState::SwimmingIdle;
+        return DirectionalSwimAnimation((Flags & WowMovementFlags::STRAFE_LEFT) != 0,
+            (Flags & WowMovementFlags::STRAFE_RIGHT) != 0, (Flags & WowMovementFlags::BACKWARD) != 0);
+    }
 }
 
-void UWowAnimationController::UpdateAnimationState(const FWowMovementInfo& MovementInfo, bool bIsInCombat, bool bIsCasting)
+void UWowAnimationController::UpdateAnimationState(const FWowMovementInfo& MovementInfo, bool bIsInCombat,
+    bool bIsCasting, bool bUsePlayerFlightLocomotion)
 {
     if (!IsInitialized())
     {
         return;
     }
 
-    const EWowAnimState NewState = DetermineAnimationState(MovementInfo, bIsInCombat, bIsCasting);
-    UpdateLocomotion(NewState);
+    const EWowAnimState NewState = DetermineAnimationState(MovementInfo, bIsInCombat, bIsCasting, bUsePlayerFlightLocomotion);
+    const uint32 FlightOrSwim = MovementInfo.MoveFlags & (WowMovementFlags::FLYING | WowMovementFlags::SWIMMING);
+    UpdateLocomotion(NewState, false, bUsePlayerFlightLocomotion && FlightOrSwim == WowMovementFlags::FLYING);
     if (RuntimeInstance && (IsMovingSwimAnimation(NewState) || NewState == EWowAnimState::Walking ||
         NewState == EWowAnimState::Running || NewState == EWowAnimState::WalkingBackwards))
         RuntimeInstance->SetM2MovementSpeed(MovementInfo.GetSplineSpeed(), MeshComponent->GetComponentScale().GetAbsMax());
 }
 
-void UWowAnimationController::UpdateLocomotion(EWowAnimState NewState, bool bDescending)
+void UWowAnimationController::UpdateLocomotion(EWowAnimState NewState, bool bDescending, bool bPlayerFlight)
 {
+    const bool bWasPlayerFlightLocomotion = bPlayerFlightLocomotion;
+    bPlayerFlightLocomotion = bPlayerFlight && (IsMovingSwimAnimation(NewState) || NewState == EWowAnimState::SwimmingIdle);
+    const bool bFlightModeChanged = bPlayerFlightLocomotion != bWasPlayerFlightLocomotion;
     const bool bAirborne = NewState == EWowAnimState::Jumping || NewState == EWowAnimState::Falling;
     const bool bGroundMovement = NewState == EWowAnimState::Walking || NewState == EWowAnimState::Running || NewState == EWowAnimState::WalkingBackwards;
     const bool bWasAirborne = bJumpAirborne;
@@ -170,20 +191,23 @@ void UWowAnimationController::UpdateLocomotion(EWowAnimState NewState, bool bDes
             : CurrentAnimation && CurrentAnimation == AnimationCache.FindRef(int32(EWowAnimId::JumpEnd)));
     if (bAirborne == bWasAirborne && IsPlayingOneShot() && !(bLandingClip && bGroundMovement)) return;
     const bool bFinished = bPlayingOneShot;
-    if (NewState != CurrentState || bFinished)
-        SetAnimationState(NewState, bFinished);
+    if (NewState != CurrentState || bFinished || bFlightModeChanged)
+        SetAnimationState(NewState, bFinished || bFlightModeChanged);
     if (NewState == EWowAnimState::Jumping && RuntimeInstance &&
         RuntimeInstance->GetM2AnimationId() == int32(EWowAnimId::JumpStart) &&
         (bDescending || RuntimeInstance->GetM2Time() >= RuntimeInstance->GetM2Duration()))
         PlayAnimationById(EWowAnimId::Jump, true);
 }
 
-void UWowAnimationController::UpdateLocalPlayerState(ACharacter* PlayerCharacter, bool bWalking, bool bInCombat)
+void UWowAnimationController::UpdateLocalPlayerState(ACharacter* PlayerCharacter, bool bWalking, bool bInCombat,
+    int32 PlayerFlightMovementFlags)
 {
     if (!IsInitialized() || !PlayerCharacter) return;
-    EWowAnimState NewState = DetermineLocalPlayerState(PlayerCharacter, bWalking);
+    EWowAnimState NewState = DetermineLocalPlayerState(PlayerCharacter, bWalking, PlayerFlightMovementFlags);
     if (NewState == EWowAnimState::Idle && bInCombat) NewState = EWowAnimState::Combat;
-    UpdateLocomotion(NewState, PlayerCharacter->GetVelocity().Z <= 0.f);
+    const auto* Movement = PlayerCharacter->GetCharacterMovement();
+    const bool bPlayerFlight = Movement && Movement->IsFlying() && (PlayerFlightMovementFlags & WowMovementFlags::FLYING);
+    UpdateLocomotion(NewState, PlayerCharacter->GetVelocity().Z <= 0.f, bPlayerFlight);
     if (RuntimeInstance)
     {
         const FVector Velocity = PlayerCharacter->GetVelocity();
@@ -196,7 +220,8 @@ void UWowAnimationController::UpdateLocalPlayerState(ACharacter* PlayerCharacter
 
 // NOTE: PlayAnimationById defined at end of file (needs AnimationCache + AllAnimations)
 
-EWowAnimState UWowAnimationController::DetermineAnimationState(const FWowMovementInfo& MovementInfo, bool bIsInCombat, bool bIsCasting) const
+EWowAnimState UWowAnimationController::DetermineAnimationState(const FWowMovementInfo& MovementInfo, bool bIsInCombat,
+    bool bIsCasting, bool bUsePlayerFlightLocomotion) const
 {
     // Priority: casting/channeling > combat > movement > idle
 
@@ -226,6 +251,9 @@ EWowAnimState UWowAnimationController::DetermineAnimationState(const FWowMovemen
         return EWowAnimState::Jumping;
     }
 
+    if (bUsePlayerFlightLocomotion && (MovementInfo.MoveFlags & WowMovementFlags::FLYING))
+        return PlayerFlightAnimation(MovementInfo.MoveFlags);
+
     // Check for movement
     if (IsMoving(MovementInfo))
     {
@@ -245,7 +273,8 @@ EWowAnimState UWowAnimationController::DetermineAnimationState(const FWowMovemen
     return bIsInCombat ? EWowAnimState::Combat : EWowAnimState::Idle;
 }
 
-EWowAnimState UWowAnimationController::DetermineLocalPlayerState(ACharacter* PlayerCharacter, bool bWalking) const
+EWowAnimState UWowAnimationController::DetermineLocalPlayerState(ACharacter* PlayerCharacter, bool bWalking,
+    uint32 PlayerFlightMovementFlags) const
 {
     if (!PlayerCharacter)
     {
@@ -268,6 +297,9 @@ EWowAnimState UWowAnimationController::DetermineLocalPlayerState(ACharacter* Pla
         const double Forward = FVector::DotProduct(PlayerCharacter->GetActorForwardVector(), Direction);
         return DirectionalSwimAnimation(Side < -0.5, Side > 0.5, Forward < -0.3);
     }
+
+    if (Movement->IsFlying() && (PlayerFlightMovementFlags & WowMovementFlags::FLYING))
+        return PlayerFlightAnimation(PlayerFlightMovementFlags);
 
     // Check if falling
     if (Movement->IsFalling())
@@ -400,6 +432,19 @@ void UWowAnimationController::SetAnimationState(EWowAnimState NewState, bool bFo
         PlayedId = int32(EWowAnimId::Swim);
         bPlayed = PlayAnimationById(EWowAnimId::Swim, bShouldLoop);
     }
+    if (!bPlayed && bPlayerFlightLocomotion && (IsMovingSwimAnimation(NewState) || NewState == EWowAnimState::SwimmingIdle))
+    {
+        // The 12340 tier-zero resolver uses the model's default Stand after the DBC chain ends.
+        PlayedId = int32(EWowAnimId::Stand);
+        bPlayed = PlayAnimationById(EWowAnimId::Stand, true);
+        if (!bPlayed && RuntimeInstance)
+        {
+            // An incomplete model can also lack Stand. Clear the old base clip to its neutral pose.
+            RuntimeInstance->UseM2ReferencePose();
+            PlayedId = INDEX_NONE;
+            bPlayed = true;
+        }
+    }
     if (bPlayed)
     {
         // Takeoff is a movement phase, not an uninterruptible action. It must
@@ -417,12 +462,7 @@ void UWowAnimationController::SetAnimationState(EWowAnimState NewState, bool bFo
 
 bool UWowAnimationController::IsMoving(const FWowMovementInfo& MovementInfo) const
 {
-    return (MovementInfo.MoveFlags & (
-        WowMovementFlags::FORWARD |
-        WowMovementFlags::BACKWARD |
-        WowMovementFlags::STRAFE_LEFT |
-        WowMovementFlags::STRAFE_RIGHT
-    )) != 0;
+    return HasDirectionalMovement(MovementInfo.MoveFlags);
 }
 
 bool UWowAnimationController::IsWalking(const FWowMovementInfo& MovementInfo) const

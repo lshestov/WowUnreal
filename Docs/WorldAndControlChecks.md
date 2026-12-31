@@ -329,6 +329,26 @@ establish an improvement over the previous two runs. Identify the
 remaining model and measure the cost of scanning tile components
 before considering any change to the default sky.
 
+### Player flight without a mount
+
+In check 463, use the same equipped human character on the Terrace of
+Light, in the air above it and on landing. Flight permission alone keeps
+Stand (0) and Run (5). Actual unmounted flight selects SwimIdle (41)
+for hovering and pure ascent or descent. Horizontal input selects 42
+forward, 43 left, 44 right and 45 backward. The probe checks the playing
+M2 clip at each step, the displacement when moving and the stationary
+position on release. The eleven pictures include hovering, all four
+directions, a fall after revocation and the landing. The weapon stays
+equipped. Both permission changes receive an acknowledgement, and the
+dry flight sends no start or stop swimming packets.
+
+The editor covers local and remote playback and models with incomplete
+clip lists. A valid AnimationData fallback wins. A missing row or cycle
+can fall back to Stand or, if that too is absent, the reference pose.
+The live controls use swimming in Crystal Lake (69) and the mounted
+flight route (83). Remote players in a second client and other model
+forms still need live comparison.
+
 ## Live interface and movement checks
 
 Use disposable characters as described in [Interface verification](InterfaceVerification.md). On Windows Development A7A5EA3F8D1B, the following live checks used a separate realm with sound disabled.

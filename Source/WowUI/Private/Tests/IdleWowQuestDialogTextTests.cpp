@@ -40,6 +40,8 @@ bool FWowQuestDialogTextTest::RunTest(const FString&)
     Sign.Entry = 174682;
     auto& SignTemplate = Handler.GameObjectTemplates.Add(Sign.Entry);
     SignTemplate.Type = WowGameObjectType::QUESTGIVER;
+    SignTemplate.Name = TEXT("Beware of Pterrordax");
+    Handler.CreatureNameCache.Add(Sign.Entry, TEXT("An unrelated creature"));
     SignTemplate.Data[2] = 5;
 
     constexpr uint64 LetterGuid = 3;
@@ -47,8 +49,10 @@ bool FWowQuestDialogTextTest::RunTest(const FString&)
     Letter.Entry = 1972;
     auto& LetterTemplate = Handler.ItemTemplates.Add(Letter.Entry);
     LetterTemplate.PageMaterial = 1;
+    LetterTemplate.Name = TEXT("Westfall Deed");
 
     Handler.EntityManager.LocalPlayerGuid = 1;
+    Handler.PlayerNameCache.Add(1, TEXT("Adventurer"));
     auto& Player = Handler.EntityManager.PromoteToTyped(1, WowTypeMask::OBJECT | WowTypeMask::UNIT | WowTypeMask::PLAYER);
     Player.SetField(UnitField::BYTES_0, 1u | (1u << 8));
 
@@ -100,6 +104,15 @@ bool FWowQuestDialogTextTest::RunTest(const FString&)
         QuestFrameRewardPanel=QuestTextNode()
         QuestFrameDetailPanel=QuestTextNode()
         QuestFrameGreetingPanel=QuestTextNode()
+        QuestFrameNpcNameText=QuestTextNode()
+        QuestFramePortrait=QuestTextNode()
+        function SetPortraitTexture(_, unit) PortraitUnit=unit end
+        function CheckQuestSource(name, guid)
+            QuestFrame_SetPortrait()
+            assert(QuestFrameNpcNameText.text==name and UnitGUID('QUESTNPC')==guid)
+            assert(not UnitExists('questnpc') and not PortraitUnit)
+            assert(QuestFramePortrait.texture==[[Interface\QuestFrame\UI-QuestLog-BookIcon]])
+        end
         for _, suffix in ipairs({'TopLeft','TopRight','BotLeft','BotRight'}) do
             _G['QAProgressMaterial'..suffix]=QuestTextNode()
         end
@@ -112,11 +125,13 @@ bool FWowQuestDialogTextTest::RunTest(const FString&)
     auto& Details = Handler.QuestDetails;
     Details.QuestId = 4501;
     Details.QuestGiverGuid = SignGuid;
+    Details.DividerGuid = 4; // An unrelated share must not replace the board's name.
     Details.Title = TEXT("Beware of Pterrordax");
     Details.Details = TEXT("A $c is wanted.$BBring proof.");
     Details.Objectives = TEXT("Find the pterrordax.");
     Context.bQuestDialogActive = true;
     TestTrue(TEXT("The original offer labels see formatted text and the real Bronze material"), Lua.ExecuteString(TEXT(R"LUA(
+        CheckQuestSource('Beware of Pterrordax', '0x0000000000000002')
         QuestInfo_ShowTitle(); QuestInfo_ShowDescriptionText(); QuestInfo_ShowObjectivesText()
         assert(QuestInfoTitleHeader.text=='Beware of Pterrordax')
         assert(QuestInfoDescriptionText.text=='A warrior is wanted.\nBring proof.')
@@ -129,10 +144,12 @@ bool FWowQuestDialogTextTest::RunTest(const FString&)
         WowQuestDialogText::InkColor(*Bronze, true).ToFColorSRGB() == FColor(237,209,0) &&
         WowQuestDialogText::InkColor(*Bronze, false).ToFColorSRGB() == FColor(46,31,15));
 
+    Details.DividerGuid = 0;
     Details.QuestGiverGuid = LetterGuid;
     Details.Details = TEXT("Well, $c, is it done?");
     Details.RequestedItems.Emplace();
     TestTrue(TEXT("The progress frame receives only progress text and discards the previous overlay"), Lua.ExecuteString(TEXT(R"LUA(
+        CheckQuestSource('Westfall Deed', '0x0000000000000003')
         QuestFrameProgressPanel_OnShow()
         assert(QuestProgressTitleText.text=='Beware of Pterrordax' and QuestProgressText.text=='Well, warrior, is it done?')
         assert(GetQuestText()=='' and GetObjectiveText()=='' and GetRewardText()=='' and not QuestFrameCompleteButton.enabled)
@@ -140,16 +157,38 @@ bool FWowQuestDialogTextTest::RunTest(const FString&)
     )LUA")));
     Details.RequestedItems.Reset();
     Details.QuestGiverGuid = 1;
+    Details.DividerGuid = 4;
+    Handler.PlayerNameCache.Add(4, TEXT("Companion"));
+    TestTrue(TEXT("A real shared offer uses the same sharer as the native caption"), Lua.ExecuteString(TEXT(
+        "assert(UnitGUID('questnpc')=='0x0000000000000004' and UnitName('questnpc')=='Companion')")));
+    Details.DividerGuid = 0;
     Details.Details = TEXT("Thank you, $c.");
     Context.bQuestRewardPage = true;
     TestTrue(TEXT("The original reward consumer sees only the reward body for a unit giver"), Lua.ExecuteString(TEXT(R"LUA(
+        QuestFrame_SetPortrait()
+        assert(UnitExists('questnpc')==1 and PortraitUnit=='questnpc')
         QuestInfo_ShowRewardText()
         assert(QuestInfoRewardText.text=='Thank you, warrior.' and GetProgressText()=='' and GetQuestText()=='')
         assert(GetObjectiveText()=='' and GetQuestBackgroundMaterial()==nil and QuestFrame_GetMaterial()=='Parchment')
     )LUA")));
     Context.bQuestDialogActive = false;
-    TestTrue(TEXT("Closing leaves neither the previous text nor its material accessible"),
-        Lua.ExecuteString(TEXT("assert(EmptyQuestText() and GetQuestBackgroundMaterial()==nil)")));
+    TestTrue(TEXT("Closing leaves neither the previous text nor its identity accessible"),
+        Lua.ExecuteString(TEXT("assert(EmptyQuestText() and GetQuestBackgroundMaterial()==nil and "
+            "UnitName('questnpc')==nil and UnitGUID('questnpc')==nil and not UnitExists('questnpc'))")));
+    Handler.GossipMenu.Guid = SignGuid;
+    Handler.GossipMenu.Revision = 42;
+    Handler.GossipMenu.bQuestList = true;
+    Context.ShownQuestMenuRevision = 42;
+    TestTrue(TEXT("An open quest greeting exposes the same board as questnpc"), Lua.ExecuteString(TEXT(
+        "PortraitUnit=nil; CheckQuestSource('Beware of Pterrordax', '0x0000000000000002')")));
+    Handler.GossipMenu.bQuestList = false;
+    TestTrue(TEXT("An ordinary gossip greeting exposes the board as npc without an open quest page"),
+        Lua.ExecuteString(TEXT("assert(UnitName('npc')=='Beware of Pterrordax' and not UnitExists('npc') and "
+            "UnitGUID('questnpc')==nil and UnitName('questnpc')==nil)")));
+    Handler.GossipMenu.bQuestList = true;
+    Context.ShownQuestMenuRevision = 41;
+    TestTrue(TEXT("A stale greeting revision does not expose a quest source"),
+        Lua.ExecuteString(TEXT("assert(UnitGUID('questnpc')==nil and UnitName('questnpc')==nil)")));
     return true;
 }
 #endif

@@ -57,7 +57,11 @@ public:
     bool CancelConfirmation();
     bool IsConfirmingGossip() const;
     void AcceptCurrentQuest();
+    void ContinueCurrentQuest();
     void CompleteCurrentQuest();
+    bool RequestQuestReward(int32 Choice);
+    void DismissCurrentQuest();
+    FReply DeclineCurrentQuest();
     uint32 GetCurrentQuestId() const { return CurrentQuest.QuestId; }
 
 private:
@@ -110,17 +114,23 @@ private:
     bool bUsesGossipFrame = false;
     bool bIsRewardDialog = false;
     uint64 ShownGossipRevision = 0;
+    uint64 QuestSourceMenuRevision = 0;
     uint64 ConfirmationSerial = 0;
     bool bDeclineQuestOnCancel = false;
     bool bPvPQuestNeedsConfirmation = false;
+    bool bQuestDecisionSubmitted = false;
+    double QuestProgressRetryAt = 0.0;
     int32 SelectedRewardChoice = 0;
 
     enum class EQuestConfirmationAction { Accept, Complete };
     bool IsConfirming() const;
+    bool CanSubmitQuestDecision() const;
+    bool CanContinueQuest() const;
     bool ClearConfirmation();
     void ShowConfirmation(const FString& Text, uint32 Money, const FString& AcceptLabel, FSimpleDelegate OnAccept, bool bDeclineQuest);
     void ShowQuestConfirmation(EQuestConfirmationAction Action);
     void SubmitConfirmedQuest(EQuestConfirmationAction Action, uint64 InitialTarget);
+    void SubmitQuestDecision(EQuestConfirmationAction Action);
     FReply OnConfirmationAccepted(uint64 Serial, FSimpleDelegate OnAccept);
     FReply OnConfirmationCancelled(uint64 Serial);
     FReply OnAcceptClicked();

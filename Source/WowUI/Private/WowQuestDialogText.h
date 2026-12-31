@@ -5,6 +5,19 @@
 
 namespace WowQuestDialogText
 {
+inline const FString* ObjectName(const FWowPacketHandler& Handler, const FWowEntity& Giver)
+{
+    if (Giver.IsGameObject())
+    {
+        if (const auto* Object = Handler.GameObjectTemplates.Find(Giver.Entry)) return &Object->Name;
+    }
+    else if (Giver.IsItem())
+    {
+        if (const auto* Item = Handler.ItemTemplates.Find(Giver.Entry)) return &Item->Name;
+    }
+    return nullptr;
+}
+
 inline const FString* BackgroundMaterial(const FWowPacketHandler& Handler, uint64 GiverGuid)
 {
     const auto* Giver = Handler.EntityManager.Find(GiverGuid);
