@@ -1,0 +1,273 @@
+{
+  "description": "Quest 151 stays open at Verna Furlbrow while one of eight real oats leaves and returns to a disposable player. Only the valid Continue sends 018C.",
+  "qaRace": 1,
+  "qaClass": 1,
+  "qaLevel": 20,
+  "qaGm": true,
+  "qaSpawnEntry": 238,
+  "qaSpawnGuid": 62839,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": 2,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "request-items",
+      "phase": "condition-progress",
+      "direction": "rx",
+      "opcode": "018B",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "blocked-continue",
+      "phase": "condition-missing",
+      "direction": "tx",
+      "opcode": "018C",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-reopened-progress",
+      "phase": "condition-missing",
+      "direction": "rx",
+      "opcode": "018B",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-premature-offer",
+      "phase": "condition-missing",
+      "direction": "rx",
+      "opcode": "018D",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "valid-continue",
+      "phase": "condition-restored",
+      "direction": "tx",
+      "opcode": "018C",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 12,
+      "maxBytes": 12
+    },
+    {
+      "name": "reward-after-valid-continue",
+      "phase": "condition-restored",
+      "direction": "rx",
+      "opcode": "018D",
+      "minCount": 1,
+      "maxCount": 1
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 110
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "time",
+      "minutes": 720
+    },
+    {
+      "op": "select_entry",
+      "entry": 238,
+      "timeout": 20
+    },
+    {
+      "op": "approach",
+      "range": 3,
+      "timeout": 22
+    },
+    {
+      "op": "lua",
+      "code": "local who=UnitName('player'); assert(who and who:match('^Uiq[a-z]+$')); assert(UnitName('target')=='Verna Furlbrow' and not UnitIsPlayer('target')); assert(GetItemCount(1528)==0); function QAConditionQuest() for i=1,GetNumQuestLogEntries() do if select(9,GetQuestLogTitle(i))==151 then return i end end end; assert(not QAConditionQuest())"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE condition-offer')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Poor Old Blanchy",
+      "timeout": 18
+    },
+    {
+      "op": "quest",
+      "id": 151,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog",
+      "id": 151,
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetRewardXP()>0 and GetRewardMoney()==0 and GetQuestMoneyToGet()==0 and IsQuestCompletable()==nil)"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Accept",
+      "label": "accept-blanchy",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 15
+    },
+    {
+      "op": "wait_quest",
+      "id": 151,
+      "timeout": 18
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 10
+    },
+    {
+      "op": "select_entry",
+      "entry": 238,
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "local who=UnitName('player'); assert(who and who:match('^Uiq[a-z]+$')); assert(UnitName('target')=='Verna Furlbrow' and not UnitIsPlayer('target')); SendChatMessage('.additem '..who..' 1528 8','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAConditionQuest() and GetItemCount(1528)==8",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE condition-progress')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Poor Old Blanchy",
+      "timeout": 18
+    },
+    {
+      "op": "quest",
+      "id": 151,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog",
+      "id": 151,
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsQuestCompletable()==1 and GetQuestMoneyToGet()==0",
+      "timeout": 12
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Continue",
+      "enabled": true,
+      "timeout": 12
+    },
+    {
+      "op": "capture",
+      "name": "01-eight-oats-continue-enabled"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE condition-missing')"
+    },
+    {
+      "op": "lua",
+      "code": "local who=UnitName('player'); assert(who and who:match('^Uiq[a-z]+$')); assert(UnitName('target')=='Verna Furlbrow' and not UnitIsPlayer('target')); SendChatMessage('.additem '..who..' 1528 -1','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(1528)==7 and IsQuestCompletable()==nil",
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Continue",
+      "enabled": false,
+      "timeout": 12
+    },
+    {
+      "op": "wait_dialog",
+      "id": 151,
+      "timeout": 10
+    },
+    {
+      "op": "capture",
+      "name": "02-seven-oats-continue-disabled"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE condition-restored')"
+    },
+    {
+      "op": "lua",
+      "code": "local who=UnitName('player'); assert(who and who:match('^Uiq[a-z]+$')); assert(UnitName('target')=='Verna Furlbrow' and not UnitIsPlayer('target')); SendChatMessage('.additem '..who..' 1528 1','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetItemCount(1528)==8 and IsQuestCompletable()==1",
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Continue",
+      "enabled": true,
+      "timeout": 12
+    },
+    {
+      "op": "dialog_button",
+      "text": "Continue",
+      "label": "continue-after-restore",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Complete Quest",
+      "enabled": true,
+      "timeout": 16
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetRewardXP()>0 and GetQuestMoneyToGet()==0 and IsQuestCompletable()==nil)"
+    },
+    {
+      "op": "capture",
+      "name": "03-valid-continue-reaches-reward"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Cancel",
+      "label": "close-reward-without-claim",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAConditionQuest() and GetItemCount(1528)==8 and GetRewardXP()==0 and IsQuestCompletable()==nil)"
+    }
+  ]
+}

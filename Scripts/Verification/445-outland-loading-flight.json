@@ -1,0 +1,16 @@
+{
+  "steps": [
+    {
+      "name": "mixed-to-hellfire",
+      "map": 530,
+      "position": [1450, 2400, 300],
+      "end": [-213, 3958.5, 120],
+      "target": [-135.54425957, 3931.84087415, 177.35764364],
+      "horizontalFov": 71.85856628417969,
+      "initial": 1,
+      "settle": 2.5,
+      "duration": 4,
+      "motionFrames": 16
+    }
+  ]
+}

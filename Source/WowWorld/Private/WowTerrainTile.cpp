@@ -44,6 +44,10 @@ void AWowTerrainTile::BuildFromAdtData(const FAdtData& Data, int32 TX, int32 TY,
 {
     FWowStreamingProfile Profile(TEXT("terrainBuild"));
     TileCoord = FIntPoint(TX, TY);
+#if !UE_BUILD_SHIPPING
+    bSkyObjectScanComplete = false;
+    bSkyCollisionReady = false;
+#endif
     if (!Data.bIsValid) return;
 
     FVector TileCenter = FWowCoordinate::TileToWorld(TX, TY);

@@ -2,7 +2,6 @@
 
 #if UE_BUILD_DEVELOPMENT
 #include "Camera/PlayerCameraManager.h"
-#include "CollisionQueryParams.h"
 #include "CoreGlobals.h"
 #include "DynamicRHI.h"
 #include "Engine/Engine.h"
@@ -34,7 +33,6 @@
 #include "WowDoodadManager.h"
 #include "WowM2EmitterComponent.h"
 #include "WowSkyManager.h"
-#include "WowWmoArea.h"
 #include "WowWorldManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogWowSkyM2Probe, Log, All);
@@ -44,6 +42,21 @@ namespace
 const FIntPoint ProbeSize(1280, 900);
 constexpr int32 SampleSide = 16;
 constexpr double SampleTimeoutSeconds = 2.;
+
+const TCHAR* LocalGeometryFallback(WowSkyGeometry::EStatus Status)
+{
+    using E = WowSkyGeometry::EStatus;
+    switch (Status)
+    {
+    case E::Ready: return nullptr;
+    case E::WorldUnavailable: return TEXT("legacy-local-world");
+    case E::Terrain: return TEXT("legacy-local-adt");
+    case E::Doodads: return TEXT("legacy-local-doodads");
+    case E::TileCollision: return TEXT("legacy-local-collision");
+    case E::Wmo: return TEXT("legacy-local-wmo");
+    }
+    return TEXT("legacy-local-world");
+}
 
 bool HasVisibleSample(const FFloat16Color* Pixels, int32 Pitch)
 {
@@ -179,6 +192,7 @@ void FWowSkyM2Probe::Restore(const TCHAR* Reason)
 
 void FWowSkyM2Probe::LeaveMap()
 {
+    LocalGeometry = {};
     Rejected.Reset();
     Restore(TEXT("map-invalidated"));
 }
@@ -400,8 +414,6 @@ void FWowSkyM2Probe::Update()
         }
         return;
     }
-    if (!Owner.LiquidWorld.IsValid() || !Owner.LiquidWorld->IsStreamingWorkIdle())
-        return Restore(TEXT("legacy-streaming"));
     if (!bContinuous && Owner.TimeSpeed != 0.f) return Restore(TEXT("legacy-clock-running"));
     auto& Variables = IConsoleManager::Get();
     static const auto* AA = Variables.FindConsoleVariable(TEXT("r.AntiAliasingMethod"));
@@ -449,6 +461,14 @@ void FWowSkyM2Probe::Update()
         Desired.Draw.Layers.RemoveAll([Only](const auto& Layer) { return Layer.Skybox.ID != Only; });
         if (Desired.Draw.Layers.IsEmpty()) return Restore(TEXT("legacy-isolation-layer-absent"));
     }
+
+    auto* WorldManager = Owner.LiquidWorld.Get();
+    if (!WorldManager) return Restore(TEXT("legacy-local-world"));
+    if (const TCHAR* Reason = LocalGeometryFallback(LocalGeometry.Evaluate(*WorldManager, Desired.Eye)))
+        return Restore(Reason);
+    // Both paths must reject new roof or floor collision before publishing a capture.
+    if (WowSkyGeometry::IsCoveredEye(*World, Desired.Eye, Desired.Map))
+        return Restore(TEXT("legacy-covered-eye"));
 
     if (bContinuous)
     {
@@ -539,14 +559,6 @@ void FWowSkyM2Probe::Update()
         LogState(TEXT("legacy-view-settling"));
         return;
     }
-    const auto Area = UWowWmoAreaComponent::Locate(World, Desired.Eye, Desired.Map);
-    if (Area.Indoors || Area.bUsesWmoLighting
-        || World->LineTraceTestByObjectType(Desired.Eye, Desired.Eye + FVector(0., 0., 50000.),
-            FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(WowSkyM2Probe), true)))
-    {
-        Rejected = Desired;
-        return Restore(TEXT("legacy-covered-eye"));
-    }
     if (!Initialize()) return Restore(TEXT("legacy-no-cooked-composite"));
     for (const auto& Layer : Desired.Draw.Layers)
         if (!LoadModel(Layer)) return Restore(TEXT("legacy-incomplete-model"));
@@ -558,15 +570,6 @@ void FWowSkyM2Probe::UpdateContinuous(const FView& View)
 {
     const bool bMoved = !Previous || !Previous->Eye.Equals(View.Eye, .01);
     const bool bRotated = !Previous || !Previous->Rotation.Equals(View.Rotation, .001);
-    if (bMoved)
-    {
-        auto* World = Owner.GetWorld();
-        const auto Area = UWowWmoAreaComponent::Locate(World, View.Eye, View.Map);
-        if (Area.Indoors || Area.bUsesWmoLighting ||
-            World->LineTraceTestByObjectType(View.Eye, View.Eye + FVector(0., 0., 50000.),
-                FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(WowSkyM2Probe), true)))
-            return Restore(TEXT("legacy-covered-eye"));
-    }
     if (!Initialize()) return Restore(TEXT("legacy-no-cooked-composite"));
     for (const auto& Layer : View.Draw.Layers)
         if (!LoadModel(Layer)) return Restore(TEXT("legacy-incomplete-model"));

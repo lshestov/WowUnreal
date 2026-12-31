@@ -1,0 +1,228 @@
+{
+  "description": "Compare Down the Dead Scar in Deathstalker Rathiel's offer and the stock quest log. Decline once before accepting.",
+  "qaRace": 5,
+  "qaClass": 1,
+  "qaLevel": 15,
+  "qaGm": false,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "rathiel-talk",
+      "phase": "solo-offer",
+      "direction": "tx",
+      "opcode": "017B",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "solo-quest-details",
+      "phase": "solo-offer",
+      "direction": "rx",
+      "opcode": "0188",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "no-accept-on-solo-offer",
+      "phase": "solo-offer",
+      "direction": "tx",
+      "opcode": "0189",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-accept-during-decline",
+      "phase": "solo-decline",
+      "direction": "tx",
+      "opcode": "0189",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "second-solo-offer",
+      "phase": "solo-reopen",
+      "direction": "rx",
+      "opcode": "0188",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "solo-waits-for-confirmation",
+      "phase": "solo-reopen",
+      "direction": "tx",
+      "opcode": "0189",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "explicit-solo-accept",
+      "phase": "solo-accept",
+      "direction": "tx",
+      "opcode": "0189",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 16,
+      "maxBytes": 16
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 530,
+      "timeout": 110
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "time",
+      "minutes": 720
+    },
+    {
+      "op": "select_entry",
+      "entry": 16200,
+      "timeout": 18
+    },
+    {
+      "op": "approach",
+      "range": 3,
+      "timeout": 20
+    },
+    {
+      "op": "lua",
+      "code": "function QAGroupQuestRow(id) for i=1,GetNumQuestLogEntries() do if select(9,GetQuestLogTitle(i))==id then return i end end end; SetCVar('questfadingdisable','1'); assert(GetNumPartyMembers()==0 and GetNumRaidMembers()==0); assert(UnitName('target')=='Deathstalker Rathiel' and not QAGroupQuestRow(9155) and not QAGroupQuestRow(9156)); print('QA_MOVE solo-offer')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "quest",
+      "id": 9155,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog",
+      "id": 9155,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Quest Objectives",
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Slay 10 Risen Hungerers",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "assert(select('#',GetSuggestedGroupNum())==1 and GetSuggestedGroupNum()==0 and not QAGroupQuestRow(9155))"
+    },
+    {
+      "op": "capture",
+      "name": "01-rathiel-solo-offer"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE solo-decline')"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Decline",
+      "label": "decline-down-the-dead-scar",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 12
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetSuggestedGroupNum()==0); assert(not QAGroupQuestRow(9155))"
+    },
+    {
+      "op": "select_entry",
+      "entry": 16200,
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE solo-reopen')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "quest",
+      "id": 9155,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog",
+      "id": 9155,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Quest Objectives",
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Slay 10 Risen Hungerers",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "assert(select('#',GetSuggestedGroupNum())==1 and GetSuggestedGroupNum()==0 and not QAGroupQuestRow(9155))"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE solo-accept')"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Accept",
+      "label": "accept-solo-offer",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 15
+    },
+    {
+      "op": "wait_quest",
+      "id": 9155,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetSuggestedGroupNum()==0); QuestLog_OpenToQuest(assert(QAGroupQuestRow(9155)),true)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetQuestLogGroupNum()==0 and QuestInfoTitleHeader:IsVisible() and QuestInfoTitleHeader:GetText()=='Down the Dead Scar' and QuestInfoGroupSize and not QuestInfoGroupSize:IsVisible()",
+      "timeout": 14
+    },
+    {
+      "op": "capture",
+      "name": "02-solo-journal-without-group-size"
+    }
+  ],
+  "qaPosition": {
+    "map": 530,
+    "x": 7530.07,
+    "y": -6801.9,
+    "z": 83.4496,
+    "facing": 3.14159265
+  }
+}

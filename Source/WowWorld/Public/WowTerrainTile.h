@@ -12,6 +12,7 @@ class UInstancedStaticMeshComponent;
 class URuntimeVirtualTexture;
 class UStaticMeshComponent;
 struct FWowTerrainGeometry;
+namespace WowSkyGeometry { struct FSample; }
 
 UCLASS()
 class WOWWORLD_API AWowTerrainTile : public AActor
@@ -58,6 +59,9 @@ public:
 
 private:
     friend class AWowWorldManager;
+    friend class FIdleWowSkyLocalGeometry;
+    friend class FIdleWowSkyWmoFailedStartBudget;
+    friend struct WowSkyGeometry::FSample;
     friend class FIdleWowOutdoorSwimmingTest;
     friend class FIdleWowSurfaceEffectPhysicsTest;
 
@@ -74,6 +78,11 @@ private:
     TMap<int32, FMH2OChunkData> LiquidChunks;
     bool MeshReused=false;
     TArray<TArray<FAdtDoodadPlacement>> PendingDoodads;
+#if !UE_BUILD_SHIPPING
+    bool bSkyObjectScanComplete = false;
+    mutable bool bSkyCollisionReady = false;
+    bool IsSkyCollisionReady() const;
+#endif
 
     UMaterialInterface* GetDefaultTerrainMaterial() const;
 };

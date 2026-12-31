@@ -12,6 +12,8 @@ public:
     /** Actual player slots and bag contents; cached buyback/mail items are excluded. */
     TArray<const FWowItemEntity*> GetInventoryItems(bool IncludeBank=false, bool IncludeSpecialSlots=true) const;
     bool HasInventoryItemEntry(uint32 Entry, bool bIncludeBank = false) const;
+    uint32 GetQuestDialogRewardXP(const FWowQuestDetails& Quest) const;
+    bool CanCompleteQuestRequest(const FWowQuestDetails& Quest) const;
     /** Get or create an entity by GUID */
     FWowEntity& GetOrCreate(uint64 Guid);
 

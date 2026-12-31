@@ -17,6 +17,7 @@ class URuntimeVirtualTexture;
 class URuntimeVirtualTextureComponent;
 struct FWowTerrainGeometry;
 struct FWowPreparedWmoGroup;
+namespace WowSkyGeometry { struct FSample; }
 
 struct FWowPreparedTile
 {
@@ -60,6 +61,9 @@ UCLASS()
 class WOWWORLD_API AWowWorldManager : public AActor
 {
     friend class FIdleWowLargeWmo;
+    friend class FIdleWowSkyLocalGeometry;
+    friend class FIdleWowSkyWmoFailedStartBudget;
+    friend struct WowSkyGeometry::FSample;
     friend class FIdleWowWmoReadAhead;
     friend class FIdleWowServerMapSelection;
     friend class FIdleWowGlobalWmo;
@@ -297,5 +301,11 @@ private:
     mutable bool CollisionReadyCached=false;
     bool ObjectScanPending=true;
     double NextObjectScan=0;
+#if !UE_BUILD_SHIPPING
+    bool bTrackSkyWmoRequests = false;
+    TOptional<FVector> SkyObjectScanFocus;
+    TSet<uint32> SkyWmosWaitingToStart;
+    TMap<FString, TSet<uint32>> SkyWmoStartsToRetry;
+#endif
     FVector GetStreamingFocus() const;
 };

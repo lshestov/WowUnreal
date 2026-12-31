@@ -20,7 +20,7 @@ ROOT = SPECS.parents[3]
 PRIVATE = ROOT / 'runtime/private/wowunreal-packet-audit-runs'
 EXE = ROOT / 'runtime/client-wowunreal/WowUnreal/Binaries/Win64/WowUnreal.exe'
 CASES = {'ground': '82-ground-movement-packets.json', 'flight': '83-flight-permission-packets.json'}
-PHASES = re.compile(r'(?:\[Lua\]|ScrollingMessageFrame:AddMessage:) QA_(MOVE|FLIGHT) ([a-z-]+)\s*$')
+PHASES = re.compile(r'(?:\[Lua\]|ScrollingMessageFrame:AddMessage:) QA_(MOVE|FLIGHT) ([a-z0-9-]+)\s*$')
 AUDIT_RECORD = re.compile(r'^(?:\[[^\]\r\n]*\]\s*){0,2}LogWowPacketAudit:\s*'
                           r'channel=(auth|world) direction=(rx|tx) opcode=(0x[0-9A-Fa-f]{1,8})(?: bytes=(\d{1,7}))?\s*$')
 FLIGHT_AUDIT = re.compile(r'LogWowPacketAudit(?:Flight)?: flight direction=(rx|tx) opcode=(0x03[0-9A-F]{2}) '
@@ -199,7 +199,7 @@ def social_checks(timeline, relog):
     return checks
 
 
-def extract_timeline(log_file, file, route, expected_ids=()):
+def extract_timeline(log_file, file, route, expected_ids=(), *, observed_phases=None):
     phase = 'login'
     if route == 'social':
         relevant = SOCIAL_IDS
@@ -224,14 +224,21 @@ def extract_timeline(log_file, file, route, expected_ids=()):
         writer.writerow(('phase', 'direction', 'opcode', 'body_bytes'))
         for name, direction, opcode, size in timeline:
             writer.writerow((name, direction, f'0x{opcode:04X}' if opcode else '', size if opcode else ''))
+    if observed_phases is not None:
+        # A marker matters even if this phase deliberately sends no packets.
+        observed_phases.add('login')
+        observed_phases.update(row[0] for row in timeline if not row[1])
     return [row for row in timeline if row[1]] if route != 'flight' else timeline
 
 
-def frame_checks(timeline, expectations):
+def frame_checks(timeline, expectations, *, observed_phases=None):
     checks = {}
     for expected in expectations:
         direction, opcode = expected['direction'], int(expected['opcode'], 16)
         phase = expected.get('phase')
+        if phase is not None and observed_phases is not None and phase not in observed_phases:
+            checks[expected['name']] = False
+            continue
         minimum, maximum = expected.get('minBytes', 0), expected.get('maxBytes', 0xFFFFFF)
         count = sum((phase is None or observed_phase == phase) and observed_direction == direction
                     and observed_opcode == opcode and minimum <= size <= maximum
@@ -1380,7 +1387,9 @@ def main():
         run.mkdir()
         packets, malformed = extract_packets(log_file, run / 'packets.tsv')
         expectations = scenario.get('qaRelogPacketFrames' if sessions else 'qaPacketFrames', [])
-        timeline = extract_timeline(log_file, run / 'timeline.tsv', args.route, (int(row['opcode'], 16) for row in expectations))
+        observed_phases = set()
+        timeline = extract_timeline(log_file, run / 'timeline.tsv', args.route,
+                                    (int(row['opcode'], 16) for row in expectations), observed_phases=observed_phases)
         if args.route == 'ground':
             checks = motion_checks(timeline)
         elif args.route == 'flight':
@@ -1391,7 +1400,7 @@ def main():
             checks = social_checks(timeline, relog=bool(sessions))
         else:
             checks = {}
-        checks.update(frame_checks(timeline, expectations))
+        checks.update(frame_checks(timeline, expectations, observed_phases=observed_phases))
         if expected := scenario.get('qaLogoutResponses'):
             checks['logoutReplies'] = check_logout_responses(log_file, expected)
         if expected := scenario.get('qaExpectedNaturalExit'):

@@ -594,6 +594,12 @@ bool AWowWorldManager::SelectMap(uint32 MapId)
         RetireWmoReads(Job);
     }
     PendingTileKeys.Reset(); PendingLod1Keys.Reset(); PendingWdlKeys.Reset(); PendingWdlTiles.Reset(); InitialTileKeys.Reset(); InitialTilesQueued=InitialTilesLoaded=InitialObjectTiles=0; PendingWmoLoads.Reset(); WmoGroupCounts.Reset(); PendingObjectGroups=0;
+#if !UE_BUILD_SHIPPING
+    bTrackSkyWmoRequests = false;
+    SkyObjectScanFocus.Reset();
+    SkyWmosWaitingToStart.Reset();
+    SkyWmoStartsToRetry.Reset();
+#endif
     if(IsValid(GlobalWmo)) GlobalWmo->Destroy(); GlobalWmo=nullptr;
     for(auto& Pair:LoadedTiles) if(IsValid(Pair.Value))
     {
@@ -1663,6 +1669,10 @@ bool AWowWorldManager::UpdateObjectStreaming()
     const float WmoRadiusSq = WmoRadius * WmoRadius;
     const float WmoDespawnRadiusSq = (WmoRadius * 1.2f) * (WmoRadius * 1.2f);
     int32 WmosStarted=0,DoodadsStarted=0; PendingObjectGroups=0;
+#if !UE_BUILD_SHIPPING
+    bool bDeferredFailedWmoRetry = false;
+    if (bTrackSkyWmoRequests) SkyWmosWaitingToStart.Reset();
+#endif
 
     // Debug: log once per second
     static int32 DebugCounter = 0;
@@ -1806,9 +1816,28 @@ bool AWowWorldManager::UpdateObjectStreaming()
             const FString CountKey=WmoPath.ToLower();
             const uint32* Known=WmoGroupCounts.Find(CountKey);
             if(Known && (*Known==0 || ActiveWmoGroupCount+int32(*Known)>MaxActiveWmoGroups)) continue;
+#if !UE_BUILD_SHIPPING
+            if (bTrackSkyWmoRequests)
+            {
+                const auto* Retry = SkyWmoStartsToRetry.Find(CountKey);
+                if (Retry && Retry->Contains(Placement.UniqueId))
+                {
+                    bDeferredFailedWmoRetry = true;
+                    continue;
+                }
+            }
+#endif
             // Budget root reads too: querying every remaining root here used
             // to bypass the one-object-start limit on the first scan.
-            if(WmosStarted>=1) {PendingObjectGroups+=Known?int32(*Known):1; continue;}
+            if (WmosStarted >= 1)
+            {
+                PendingObjectGroups += Known ? int32(*Known) : 1;
+#if !UE_BUILD_SHIPPING
+                // This placement is still eligible even if the earlier attempt failed.
+                if (bTrackSkyWmoRequests) SkyWmosWaitingToStart.Add(Placement.UniqueId);
+#endif
+                continue;
+            }
             ++WmosStarted;
             if(!WmoGroupCounts.Contains(CountKey)) WmoGroupCounts.Add(CountKey,FWowWmoRenderer::GetWmoGroupCount(WmoPath,Tile->CachedMpq));
             const uint32 GroupCount=WmoGroupCounts[CountKey];
@@ -1820,27 +1849,46 @@ bool AWowWorldManager::UpdateObjectStreaming()
             AActor* WmoActor=nullptr;
             // Always enqueue, including single-group walls/houses. Older map
             // instances serialize the previous cutoff and must not bypass workers.
+            TArray<uint8> Bytes;
+            if (Tile->CachedMpq->ReadFile(WmoPath, Bytes))
             {
-                TArray<uint8> Bytes; if(!Tile->CachedMpq->ReadFile(WmoPath,Bytes)) continue;
-                TSharedPtr<FWmoRootData,ESPMode::ThreadSafe> Root=MakeShared<FWmoRootData,ESPMode::ThreadSafe>(FWmoParser::ParseRoot(Bytes)); if(!Root->bIsValid || Root->NumGroups!=GroupCount || GroupCount>4096) continue;
-                WmoActor=FWowWmoRenderer::SpawnWmo(GetWorld(),WmoPath,Placement,Tile->CachedMpq,Tile->CachedCache,nullptr,Root.Get(),0,0);
-                if(WmoActor)
+                TSharedPtr<FWmoRootData, ESPMode::ThreadSafe> Root = MakeShared<FWmoRootData, ESPMode::ThreadSafe>(FWmoParser::ParseRoot(Bytes));
+                if (Root->bIsValid && Root->NumGroups == GroupCount && GroupCount <= 4096)
                 {
-                    const FVector P=WmoActor->GetActorTransform().InverseTransformPosition(CamLoc)/FWowCoordinate::SCALE;
-                    FPendingWmoLoad Job; Job.Actor=WmoActor; Job.Path=WmoPath; Job.Placement=Placement; Job.Root=Root; Job.Mpq=Tile->CachedMpq; Job.Cache=Tile->CachedCache;
-                    Job.Order=FWowWmoRenderer::GroupLoadOrder(*Root,FVector(P.Y,P.X,P.Z)); PendingWmoLoads.Add(MoveTemp(Job));
-                    UE_LOG(LogWowWorld,Log,TEXT("Streaming large WMO %s (%u groups)"),*WmoPath,GroupCount);
+                    WmoActor = FWowWmoRenderer::SpawnWmo(GetWorld(), WmoPath, Placement, Tile->CachedMpq, Tile->CachedCache, nullptr, Root.Get(), 0, 0);
+                    if (WmoActor)
+                    {
+                        const FVector P=WmoActor->GetActorTransform().InverseTransformPosition(CamLoc)/FWowCoordinate::SCALE;
+                        FPendingWmoLoad Job; Job.Actor=WmoActor; Job.Path=WmoPath; Job.Placement=Placement; Job.Root=Root; Job.Mpq=Tile->CachedMpq; Job.Cache=Tile->CachedCache;
+                        Job.Order=FWowWmoRenderer::GroupLoadOrder(*Root,FVector(P.Y,P.X,P.Z)); PendingWmoLoads.Add(MoveTemp(Job));
+                        UE_LOG(LogWowWorld,Log,TEXT("Streaming large WMO %s (%u groups)"),*WmoPath,GroupCount);
+                    }
                 }
             }
-            if (WmoActor)
+            if (!WmoActor)
             {
-                WmoActor->AttachToActor(Tile, FAttachmentTransformRules::KeepWorldTransform);
-                Tile->SpawnedWmos.Add(Placement.UniqueId, WmoActor);
-                SpawnedWmoIds.Add(Placement.UniqueId);
-                ActiveWmoGroupCount += (int32)GroupCount;
+#if !UE_BUILD_SHIPPING
+                if (bTrackSkyWmoRequests) SkyWmoStartsToRetry.FindOrAdd(CountKey).Add(Placement.UniqueId);
+#endif
+                continue;
             }
+            WmoActor->AttachToActor(Tile, FAttachmentTransformRules::KeepWorldTransform);
+            Tile->SpawnedWmos.Add(Placement.UniqueId, WmoActor);
+            SpawnedWmoIds.Add(Placement.UniqueId);
+            ActiveWmoGroupCount += (int32)GroupCount;
         }
+#if !UE_BUILD_SHIPPING
+        if (bTrackSkyWmoRequests) Tile->bSkyObjectScanComplete = true;
+#endif
     }
+#if !UE_BUILD_SHIPPING
+    if (bTrackSkyWmoRequests)
+    {
+        SkyObjectScanFocus = CamLoc;
+        // Failed starts yield until the round has no other attempts to make.
+        if (bDeferredFailedWmoRetry && WmosStarted == 0) SkyWmoStartsToRetry.Reset();
+    }
+#endif
     InitialObjectTiles=PendingObjectGroups?0:InitialTilesLoaded;
     ObjectScanPending=PendingObjectGroups>0; NextObjectScan=Now+.1;
     return WmosStarted>0 || DoodadsStarted>0;

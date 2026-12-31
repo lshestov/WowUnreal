@@ -1,5 +1,5 @@
 {
-  "description": "Use the real Eagan questgiver progress and choice cards. Shift-click links the Pelt and Bracers while the ordinary choice of Shoes stays selected.",
+  "description": "Use the real Eagan questgiver progress and choice cards. Shift-click links the Pelt and Bracers while the ordinary choice of Shoes stays selected. Also verify the quest-dialog Lua read API before interaction, on each relevant panel, and after closing.",
   "qaRace": 1,
   "qaClass": 1,
   "qaLevel": 10,
@@ -68,6 +68,10 @@
     },
     {
       "op": "lua",
+      "code": "function QAQuestReadCounts(required,reward,choice)   assert(select('#',GetNumQuestItems())==1 and GetNumQuestItems()==required)   assert(select('#',GetNumQuestRewards())==1 and GetNumQuestRewards()==reward)   assert(select('#',GetNumQuestChoices())==1 and GetNumQuestChoices()==choice) end function QAQuestReadItem(kind,row,id,expectedCount,expectedQuality,expectedUsable)   local expectedName,_,_,_,_,_,_,_,_,expectedIcon=GetItemInfo(id)   assert(expectedName and expectedIcon)   assert(select('#',GetQuestItemInfo(kind,row))==5)   local name,icon,count,quality,usable=GetQuestItemInfo(kind,row)   assert(name==expectedName and icon==expectedIcon and count==expectedCount and quality==expectedQuality and usable==expectedUsable)   print('QA_QUEST_READ '..kind..' '..id..' '..count..' '..quality..' '..tostring(usable)) end function QAQuestReadClosed(kind)   QAQuestReadCounts(0,0,0)   assert(select('#',GetQuestItemInfo(kind,1))==5)   local name,icon,count,quality,usable=GetQuestItemInfo(kind,1)   assert(name=='' and icon=='Interface\\\\Icons\\\\INV_Misc_QuestionMark' and count==0 and quality==0 and usable==1) end QAQuestReadClosed('required') assert(not pcall(GetQuestItemInfo,'wrong',1)) assert(not pcall(GetQuestItemInfo,'reward',7))"
+    },
+    {
+      "op": "lua",
       "code": "ClearTarget(); assert(UnitName('player'):match('^Uiq') and not UnitExists('target')); SendChatMessage('.quest add 33','SAY')"
     },
     {
@@ -122,6 +126,10 @@
       "op": "lua_wait",
       "condition": "(function() local name,link=GameTooltip:GetItem(); return GameTooltip:IsVisible() and name=='Diseased Wolf Pelt' and link and link:find('item:50432:',1,true) end)()",
       "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QAQuestReadCounts(1,0,0); QAQuestReadItem('required',1,50432,8,-1,1)"
     },
     {
       "op": "lua",
@@ -198,6 +206,10 @@
     },
     {
       "op": "lua",
+      "code": "QAQuestReadCounts(0,0,2); QAQuestReadItem('choice',1,80,1,1,1); QAQuestReadItem('choice',2,6070,1,1,1)"
+    },
+    {
+      "op": "lua",
       "code": "QAQuestLinkExpected='|cffffffff|Hitem:6070:0:0:0:0:0:0:0:10|h[Wolfskin Bracers]|h|r'; ChatEdit_ActivateChat(ChatFrame1EditBox); ChatFrame1EditBox:SetText(''); assert(ChatEdit_GetActiveWindow()==ChatFrame1EditBox and ChatFrame1EditBox:HasFocus() and GetModifiedClick('CHATLINK')=='SHIFT-BUTTON1'); print('QA_MOVE quest33-choice')"
     },
     {
@@ -257,6 +269,10 @@
       "op": "lua_wait",
       "condition": "GetItemCount(80)==1 and GetItemCount(6070)==0 and not GetQuestItemLink('choice',2)",
       "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QAQuestReadClosed('choice')"
     },
     {
       "op": "capture",

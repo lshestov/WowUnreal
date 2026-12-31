@@ -6,6 +6,7 @@
 #include "RenderCommandFence.h"
 #include "UObject/StrongObjectPtr.h"
 #include "WowSkyboxSelection.h"
+#include "WowSkyGeometry.h"
 
 class AWowSkyManager;
 class UMaterialInstanceDynamic;
@@ -41,6 +42,7 @@ private:
     };
 
     AWowSkyManager& Owner;
+    WowSkyGeometry::FSample LocalGeometry;
     TWeakObjectPtr<USceneCaptureComponent2D> Capture;
     TStrongObjectPtr<UTextureRenderTarget2D> Target;
     TStrongObjectPtr<UMaterialInstanceDynamic> Composite;

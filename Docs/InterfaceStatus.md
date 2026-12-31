@@ -1275,14 +1275,14 @@ uses the stationary Chopper.
 ### Remaining direct calls after the quest dialog checks
 
 The same 2,796 source fragments contain 17,019 direct calls to 3,957
-names. Of the 289 globals in the first classified list, 156 still
+names. Of the 289 globals in the first classified list, 147 still
 lack functions in this HUD snapshot. Their original classifications
 are useful for choosing tests.
 
 | Original caller classification | Names |
 | --- | ---: |
 | Requires another service or feature | 72 |
-| Uses a different route in this client | 47 |
+| Uses a different route in this client | 38 |
 | Outside the current Windows sample | 25 |
 | Conditional on a specific interaction | 7 |
 | Lua callbacks | 5 |
@@ -1836,6 +1836,39 @@ button to finish the quest on a disposable character.
 * [Redemption](../Scripts/Verification/442-quest-link-spell.json) links
   the visible spell 7328. The teaching cast 7329 stays internal.
   Check the character learns 7328 on turn-in.
+
+### Quest offers and changing requirements
+
+[The Tranquillien poster](../Scripts/Verification/443-wanted-recommended-group.json)
+opens a menu without setting a target. Select Wanted on the parchment.
+Check **Suggested Players [3]** below the objectives and compare it with
+the stock journal after accepting. The recommendation comes from the
+offer's suggested group field. Party membership has no effect on it.
+[Down the Dead Scar](../Scripts/Verification/444-solo-quest-offer.json)
+shows no recommendation on either page. The first Decline leaves the
+journal unchanged. Reopen the offer and accept it explicitly.
+
+The three item counters and `GetQuestItemInfo` refer to the current
+dialog. Keep choice, guaranteed and required slots separate. In 440,
+compare the required eight pelts with the two single-item choices and
+check both choices before linking the second. In 441, sample the shield
+during the template request and after the reply. Its display icon and
+count are available before its name and quality. Closing the window
+clears the counts and makes cached rewards inaccessible to these calls.
+
+[Poor Old Blanchy at the level cap](../Scripts/Verification/446-quest-level-cap.json)
+checks the offer, reward and receipt against the character's balance.
+Use the private maximum level from the realm. Keep the packet's XP when
+the maximum is still unknown. At the cap omit the experience row on
+both pages and retain the server's coin amount.
+
+[Changing stacks](../Scripts/Verification/447-quest-stack-changes.json)
+keeps the same request open at eight, seven and eight oats. The server
+must allow completion and all required quantities must still be present.
+The Slate button, `IsQuestCompletable` and outgoing request share this
+check. Only the final Continue sends 018C. The Editor test also clicks
+before Slate refreshes, moves a stack into a visible bank slot, checks
+an equipped item and exercises a server refusal.
 
 ## Remaining compatibility work
 

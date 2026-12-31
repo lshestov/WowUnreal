@@ -89,7 +89,7 @@ void UWowConnectionManager::SendQuestRequestReward(uint64 Guid, uint32 Quest)
 {
     const auto& Dialog = PacketHandler.QuestDetails;
     if (GetState() != EWowSessionState::WorldInGame || Dialog.QuestGiverGuid != Guid || Dialog.QuestId != Quest
-        || !Dialog.RequestedItems.IsSet() || !Dialog.RequestedItems->bCanComplete) return;
+        || !PacketHandler.EntityManager.CanCompleteQuestRequest(Dialog)) return;
     TArray<uint8> Data;
     Append(Data, Guid);
     Append(Data, Quest);

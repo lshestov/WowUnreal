@@ -231,9 +231,11 @@ class NativePort:
         public.mkdir()
         packets, malformed = self.native.extract_packets(client_log, public / "packets.tsv")
         expectations = spec["qaPacketFrames"]
+        observed_phases = set()
         timeline = self.native.extract_timeline(client_log, public / "timeline.tsv", "protocol",
-                        ALL_WRITES | {int(row["opcode"], 16) for row in expectations} | {0x43D, 0x4B, 0x4D})
-        checks = self.native.frame_checks(timeline, expectations)
+                        ALL_WRITES | {int(row["opcode"], 16) for row in expectations} | {0x43D, 0x4B, 0x4D},
+                        observed_phases=observed_phases)
+        checks = self.native.frame_checks(timeline, expectations, observed_phases=observed_phases)
         checks["noCalendarCommandError"] = not any(direction == "rx" and opcode == 0x43D for _, direction, opcode, _ in timeline)
         ordinary_logout = {("tx", 0x4B), ("rx", 0x4D)} <= {(direction, opcode) for _, direction, opcode, _ in timeline}
         writes = tuple(opcode for _, direction, opcode, _ in timeline if direction == "tx" and opcode in ALL_WRITES)

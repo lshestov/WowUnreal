@@ -15,12 +15,12 @@
 #if WITH_DEV_AUTOMATION_TESTS && __has_include("lua.h")
 namespace
 {
-void QuestRewardText(const TSharedRef<SWidget>& Widget, TSet<FString>& Text)
+void CollectQuestDialogText(const TSharedRef<SWidget>& Widget, TSet<FString>& Text)
 {
     if (Widget->GetType() == TEXT("STextBlock")) Text.Add(StaticCastSharedRef<STextBlock>(Widget)->GetText().ToString());
     FChildren* Children = Widget->GetChildren();
     for (int32 Index = 0; Children && Index < Children->Num(); ++Index)
-        QuestRewardText(Children->GetChildAt(Index), Text);
+        CollectQuestDialogText(Children->GetChildAt(Index), Text);
 }
 }
 
@@ -52,7 +52,7 @@ bool FHudQuestRewardPresentation::RunTest(const FString&)
     const auto Dialog = SNew(SWowQuestDialog);
     Dialog->ShowQuestReward(Details);
     TSet<FString> Rows;
-    QuestRewardText(Dialog, Rows);
+    CollectQuestDialogText(Dialog, Rows);
     TestTrue(TEXT("The spell and each reward with nonzero data have visible native rows"),
         Rows.Contains(TEXT("Rewards")) && Rows.Contains(TEXT("You will learn:")) && Rows.Contains(TEXT("Redemption")) &&
         Rows.Contains(TEXT("Bonus honor:")) && Rows.Contains(TEXT("35")) && Rows.Contains(TEXT("Bonus arena points:")) &&
@@ -78,12 +78,72 @@ bool FHudQuestRewardPresentation::RunTest(const FString&)
         "local icon,name,trade,learn=GetRewardSpell(); assert(icon and name=='Redemption' and not trade and not learn)")));
     Dialog->ShowQuestDetails(Details);
     Rows.Reset();
-    QuestRewardText(Dialog, Rows);
+    CollectQuestDialogText(Dialog, Rows);
     TestTrue(TEXT("An active spell reward uses the cast wording"), Rows.Contains(TEXT("The following spell will be cast on you:")));
     Context.bQuestDialogActive = false;
     TestTrue(TEXT("A closed offer exposes no stale values and returns the four nil spell values"), Lua.ExecuteString(TEXT(
         "assert(select('#',GetRewardSpell())==4 and not GetRewardSpell() and not GetRewardTitle() and GetRewardHonor()==0 "
         "and GetRewardArenaPoints()==0 and GetRewardTalents()==0)")));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudQuestSuggestedGroupSize, "WowUnreal.Hud.QuestSuggestedGroupSize",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FHudQuestSuggestedGroupSize::RunTest(const FString&)
+{
+    const TStrongObjectPtr<UWowConnectionManager> Connection(NewObject<UWowConnectionManager>());
+    auto& Details = Connection->PacketHandler.QuestDetails;
+    Details.QuestId = 9156;
+    Details.Title = TEXT("Wanted: Knucklerot and Luzran");
+    Details.Objectives = TEXT("Search the Ghostlands for Knucklerot and Luzran.");
+    Details.SuggestedPlayers = 3;
+
+    FWowLuaVM Lua;
+    if (!TestTrue(TEXT("Initialize Lua for the dialog getter"), Lua.Initialize())) return false;
+    FWowLuaContext Context;
+    Context.ConnectionManager = Connection.Get();
+    Context.bQuestDialogActive = true;
+    WowLuaApi::SetContext(Lua.GetState(), &Context);
+    ON_SCOPE_EXIT { WowLuaApi::ClearContext(Lua.GetState()); };
+
+    const auto Dialog = SNew(SWowQuestDialog);
+    const auto HasGroupRow = [&](const TCHAR* ExactText = nullptr)
+    {
+        TSet<FString> Rows;
+        CollectQuestDialogText(Dialog, Rows);
+        if (ExactText) return Rows.Contains(ExactText);
+        for (const FString& Row : Rows)
+            if (Row.StartsWith(TEXT("Suggested Players ["))) return true;
+        return false;
+    };
+
+    Dialog->ShowQuestDetails(Details);
+    TestTrue(TEXT("The current offer shows the stock recommended group size"),
+        HasGroupRow(TEXT("Suggested Players [3]")) && Lua.ExecuteString(TEXT(
+            "assert(select('#', GetSuggestedGroupNum()) == 1 and GetSuggestedGroupNum() == 3)")));
+
+    Details.RequestedItems.Emplace().bCanComplete = true;
+    Dialog->ShowQuestDetails(Details);
+    TestTrue(TEXT("Items required for turn-in leave the suggested group out of the panel"),
+        !HasGroupRow() && Lua.ExecuteString(TEXT("assert(GetSuggestedGroupNum() == 3)")));
+    Details.RequestedItems.Reset();
+    Dialog->ShowQuestReward(Details);
+    TestTrue(TEXT("The reward page also keeps the count available to Lua without rendering the offer label"),
+        !HasGroupRow() && Lua.ExecuteString(TEXT("assert(GetSuggestedGroupNum() == 3)")));
+
+    Details.QuestId = 9155;
+    Details.Title = TEXT("Down the Dead Scar");
+    Details.SuggestedPlayers = 0;
+    Dialog->ShowQuestDetails(Details);
+    TestTrue(TEXT("A subsequent solo offer clears the previous count without adding a zero label"),
+        !HasGroupRow() && Lua.ExecuteString(TEXT("assert(GetSuggestedGroupNum() == 0)")));
+
+    Details.SuggestedPlayers = 3;
+    Dialog->CloseDialog();
+    Context.bQuestDialogActive = false;
+    TestTrue(TEXT("A closed conversation exposes zero even while packet details are cached"),
+        Lua.ExecuteString(TEXT("assert(GetSuggestedGroupNum() == 0)")));
     return true;
 }
 #endif

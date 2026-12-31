@@ -876,6 +876,12 @@ void SWowQuestDialog::RefreshContent()
             AddParagraph(Label(TEXT("QUEST_OBJECTIVES"),TEXT("Quest Objectives")),TitleText,10);
             AddParagraph(CurrentQuest.Objectives,BodyText,5);
         }
+        if (!bIsRewardDialog && CurrentQuest.SuggestedPlayers)
+        {
+            const FString GroupSize = LexToString(CurrentQuest.SuggestedPlayers);
+            AddParagraph(Label(TEXT("QUEST_SUGGESTED_GROUP_NUM"), TEXT("Suggested Players [%d]"))
+                .Replace(TEXT("%d"), *GroupSize), BodyText, 10);
+        }
         const bool bChoices = !CurrentQuest.ChoiceRewards.IsEmpty();
         const auto Spell = WowQuestRewardUi::Spell(CurrentQuest.DisplaySpell, CurrentQuest.CastSpell);
         const auto* Player = ItemConnection.IsValid() ? ItemConnection->PacketHandler.EntityManager.GetLocalPlayer() : nullptr;
@@ -883,7 +889,9 @@ void SWowQuestDialog::RefreshContent()
             ItemConnection.IsValid() ? ItemConnection->GetCharacterName() : FString());
         const uint32 Honor = CurrentQuest.HonorTenths / 10;
         const bool bHasSpell = !Spell.Name.IsEmpty() && !Spell.Icon.IsEmpty();
-        const bool bReceives = CurrentQuest.RewardMoney || CurrentQuest.RewardXP || Honor || CurrentQuest.ArenaPoints ||
+        const uint32 RewardXP = ItemConnection.IsValid()
+            ? ItemConnection->PacketHandler.EntityManager.GetQuestDialogRewardXP(CurrentQuest) : CurrentQuest.RewardXP;
+        const bool bReceives = CurrentQuest.RewardMoney || RewardXP || Honor || CurrentQuest.ArenaPoints ||
             CurrentQuest.Talents || !Title.IsEmpty() || !CurrentQuest.RewardItems.IsEmpty();
         if (bChoices || bHasSpell || bReceives)
             AddParagraph(Label(TEXT("QUEST_REWARDS"),TEXT("Rewards")),TitleText,bIsRewardDialog ? 10 : 15);
@@ -948,7 +956,7 @@ void SWowQuestDialog::RefreshContent()
                             +SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(15,0,0,0)
                                 [SNew(STextBlock).Tag(FName(RewardTag)).TextStyle(&RewardNumber).Text(FText::AsNumber(Amount))]]];
             };
-            AddRewardAmount(CurrentQuest.RewardXP, TEXT("EXPERIENCE_COLON"), TEXT("Experience:"), TEXT("QuestRewardXP"));
+            AddRewardAmount(RewardXP, TEXT("EXPERIENCE_COLON"), TEXT("Experience:"), TEXT("QuestRewardXP"));
             AddRewardAmount(Honor, TEXT("BONUS_HONOR"), TEXT("Bonus honor:"), TEXT("QuestRewardHonor"));
             AddRewardAmount(CurrentQuest.ArenaPoints, TEXT("BONUS_ARENA_POINTS"), TEXT("Bonus arena points:"), TEXT("QuestRewardArenaPoints"));
             AddRewardAmount(CurrentQuest.Talents, TEXT("BONUS_TALENTS"), TEXT("Bonus talents:"), TEXT("QuestRewardTalents"));
@@ -968,7 +976,11 @@ void SWowQuestDialog::RefreshContent()
             FOnClicked::CreateSP(this,&SWowQuestDialog::OnCompleteClicked);
         const FString Text = bProgress ? Label(TEXT("CONTINUE"),TEXT("Continue")) : Label(TEXT("COMPLETE_QUEST"),TEXT("Complete Quest"));
         ButtonArea->AddSlot().AutoWidth().VAlign(VAlign_Bottom)
-            [PanelButton(Text,Action,120,false,!bProgress || CurrentQuest.RequestedItems->bCanComplete)];
+            [PanelButton(Text,Action,120,false, TAttribute<bool>::CreateLambda([this,bProgress]
+            {
+                return !bProgress || (ItemConnection.IsValid() &&
+                    ItemConnection->PacketHandler.EntityManager.CanCompleteQuestRequest(CurrentQuest));
+            }))];
         ButtonArea->AddSlot().FillWidth(1)[SNew(SSpacer)];
         ButtonArea->AddSlot().AutoWidth().VAlign(VAlign_Top)
             [PanelButton(Label(TEXT("CANCEL"),TEXT("Cancel")),FOnClicked::CreateSP(this,&SWowQuestDialog::OnDeclineClicked))];
@@ -1011,7 +1023,7 @@ FReply SWowQuestDialog::OnAcceptClicked()
 
 FReply SWowQuestDialog::OnContinueClicked()
 {
-    if (CurrentQuest.RequestedItems.IsSet() && CurrentQuest.RequestedItems->bCanComplete)
+    if (ItemConnection.IsValid() && ItemConnection->PacketHandler.EntityManager.CanCompleteQuestRequest(CurrentQuest))
         OnQuestContinue.ExecuteIfBound(CurrentQuest.QuestGiverGuid, CurrentQuest.QuestId);
     return FReply::Handled();
 }

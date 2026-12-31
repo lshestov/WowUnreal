@@ -1,0 +1,204 @@
+{
+  "description": "Right-click the Tranquillien poster, click the actual available quest row, then check the offer and the stock quest log.",
+  "qaRace": 5,
+  "qaClass": 1,
+  "qaLevel": 15,
+  "qaGm": false,
+  "width": 1280,
+  "height": 900,
+  "qaPosition": {
+    "map": 530,
+    "x": 7572.2,
+    "y": -6875.6,
+    "z": 96.03,
+    "facing": 4.107
+  },
+  "qaPacketFrames": [
+    {
+      "name": "wanted-poster-use",
+      "phase": "wanted-poster-menu",
+      "direction": "tx",
+      "opcode": "00B1",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "wanted-poster-gossip",
+      "phase": "wanted-poster-menu",
+      "direction": "rx",
+      "opcode": "017D",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 71,
+      "maxBytes": 71
+    },
+    {
+      "name": "no-details-before-selecting-row",
+      "phase": "wanted-poster-menu",
+      "direction": "rx",
+      "opcode": "0188",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "no-accept-from-poster",
+      "phase": "wanted-poster-menu",
+      "direction": "tx",
+      "opcode": "0189",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "wanted-row-queries-offer",
+      "phase": "wanted-select-offer",
+      "direction": "tx",
+      "opcode": "0186",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 13,
+      "maxBytes": 13
+    },
+    {
+      "name": "wanted-group-details",
+      "phase": "wanted-select-offer",
+      "direction": "rx",
+      "opcode": "0188",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "wanted-offer-does-not-accept",
+      "phase": "wanted-select-offer",
+      "direction": "tx",
+      "opcode": "0189",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "wanted-explicit-accept",
+      "phase": "wanted-accept",
+      "direction": "tx",
+      "opcode": "0189",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 16,
+      "maxBytes": 16
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 530,
+      "timeout": 110
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "time",
+      "minutes": 720
+    },
+    {
+      "op": "lua",
+      "code": "function QAGroupQuestRow(id) for i=1,GetNumQuestLogEntries() do if select(9,GetQuestLogTitle(i))==id then return i end end end; SetCVar('questfadingdisable','1'); assert(GetNumPartyMembers()==0 and GetNumRaidMembers()==0); ClearTarget(); assert(not QAGroupQuestRow(9156)); print('QA_MOVE wanted-poster-menu')"
+    },
+    {
+      "op": "click_world_object",
+      "entry": 181147,
+      "nativeMouse": true,
+      "timeout": 20
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "This sign contains various announcements and notices of rewards.",
+      "timeout": 16
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Wanted: Knucklerot and Luzran",
+      "timeout": 12,
+      "enabled": true
+    },
+    {
+      "op": "capture",
+      "name": "01-wanted-poster-menu"
+    },
+    {
+      "op": "lua",
+      "code": "assert(not UnitExists('target') and not QAGroupQuestRow(9156)); print('QA_MOVE wanted-select-offer')"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Wanted: Knucklerot and Luzran",
+      "label": "select-wanted-quest-on-poster",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 12
+    },
+    {
+      "op": "wait_dialog",
+      "id": 9156,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "A bounty is hereby declared",
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Quest Objectives",
+      "timeout": 14
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Suggested Players [3]",
+      "timeout": 14
+    },
+    {
+      "op": "lua",
+      "code": "assert(QUEST_SUGGESTED_GROUP_NUM:format(3)=='Suggested Players [3]' and GetSuggestedGroupNum()==3 and not QAGroupQuestRow(9156))"
+    },
+    {
+      "op": "capture",
+      "name": "02-wanted-offer-three-players"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE wanted-accept')"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Accept",
+      "label": "accept-wanted-quest",
+      "nativeMouse": true,
+      "click": true,
+      "timeout": 12
+    },
+    {
+      "op": "wait_quest",
+      "id": 9156,
+      "timeout": 12
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetSuggestedGroupNum()==0); QuestLog_OpenToQuest(assert(QAGroupQuestRow(9156)),true)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "GetQuestLogGroupNum()==3 and QuestInfoGroupSize and QuestInfoGroupSize:IsVisible() and QuestInfoGroupSize:GetText()==QUEST_SUGGESTED_GROUP_NUM:format(3)",
+      "timeout": 15
+    },
+    {
+      "op": "capture",
+      "name": "03-wanted-journal-three-players"
+    }
+  ]
+}

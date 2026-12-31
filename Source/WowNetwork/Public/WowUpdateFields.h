@@ -220,6 +220,7 @@ namespace PlayerField
 
     // Combat ratings (crit, hit, haste, etc.) - 25 values starting at offset from UNIT_END
     inline constexpr uint16 COMBAT_RATING_1 = BASE + 0x043B;
+    inline constexpr uint16 MAX_LEVEL = BASE + 0x046B;
 
     // Equipment slots - visible items
     inline constexpr uint16 VISIBLE_ITEM_BASE = BASE + 0x0087; // Entry/enchant pairs for 19 slots

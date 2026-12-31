@@ -1,5 +1,5 @@
 {
-  "description": "Link the actual fixed Pikeman Shield on the Marshal Dughan reward panel and complete the quest separately.",
+  "description": "Read the fixed reward before and after the item response. Keep the pointer over the shield to inspect its tooltip, link it in chat and claim the reward.",
   "qaRace": 1,
   "qaClass": 1,
   "qaLevel": 10,
@@ -42,6 +42,20 @@
       "maxBytes": 24,
       "minCount": 1,
       "maxCount": 1
+    },
+    {
+      "name": "reward-template-query",
+      "phase": "quest54-request",
+      "direction": "tx",
+      "opcode": "0056",
+      "minCount": 1
+    },
+    {
+      "name": "reward-template-reply",
+      "phase": "quest54-request",
+      "direction": "rx",
+      "opcode": "0058",
+      "minCount": 1
     }
   ],
   "steps": [
@@ -52,6 +66,10 @@
     {
       "op": "wait_floor",
       "timeout": 80
+    },
+    {
+      "op": "lua",
+      "code": "function QAQuestReadCounts(required,reward,choice)   assert(select('#',GetNumQuestItems())==1 and GetNumQuestItems()==required)   assert(select('#',GetNumQuestRewards())==1 and GetNumQuestRewards()==reward)   assert(select('#',GetNumQuestChoices())==1 and GetNumQuestChoices()==choice) end function QAQuestReadItem(kind,row,id,expectedCount,expectedQuality,expectedUsable)   local expectedName,_,_,_,_,_,_,_,_,expectedIcon=GetItemInfo(id)   assert(expectedName and expectedIcon)   assert(select('#',GetQuestItemInfo(kind,row))==5)   local name,icon,count,quality,usable=GetQuestItemInfo(kind,row)   assert(name==expectedName and icon==expectedIcon and count==expectedCount and quality==expectedQuality and usable==expectedUsable)   print('QA_QUEST_READ '..kind..' '..id..' '..count..' '..quality..' '..tostring(usable)) end function QAQuestReadClosed(kind)   QAQuestReadCounts(0,0,0)   assert(select('#',GetQuestItemInfo(kind,1))==5)   local name,icon,count,quality,usable=GetQuestItemInfo(kind,1)   assert(name=='' and icon=='Interface\\\\Icons\\\\INV_Misc_QuestionMark' and count==0 and quality==0 and usable==1) end QAQuestReadClosed('required') assert(not pcall(GetQuestItemInfo,'wrong',1)) assert(not pcall(GetQuestItemInfo,'reward',7))"
     },
     {
       "op": "lua",
@@ -94,6 +112,10 @@
       "timeout": 12
     },
     {
+      "op": "lua",
+      "code": "QAColdObserver=CreateFrame('Frame',nil,UIParent); QAColdObserver:SetScript('OnUpdate',function(self) if GetNumQuestRewards()~=1 then return end local name,icon,count,quality,usable=GetQuestItemInfo('reward',1); if name=='' then QAColdSlot={name,icon,count,quality,usable} elseif name=='Pikeman Shield' then QAWarmSlot={name,icon,count,quality,usable}; self:SetScript('OnUpdate',nil) end end); print('QA_MOVE quest54-request')"
+    },
+    {
       "op": "dialog_button",
       "text": "Continue",
       "label": "quest54-continue",
@@ -112,6 +134,19 @@
       "op": "lua_wait",
       "condition": "(function() local name,link=GameTooltip:GetItem(); return GameTooltip:IsVisible() and name=='Pikeman Shield' and link and link:find('item:6078:',1,true) end)()",
       "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QAQuestReadCounts(0,1,0); QAQuestReadItem('reward',1,6078,1,1,1)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAWarmSlot~=nil",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "assert(QAColdSlot and QAColdSlot[1]=='' and QAColdSlot[2] and QAColdSlot[2]==QAWarmSlot[2] and QAColdSlot[3]==1 and QAColdSlot[4]==0 and QAColdSlot[5]==1); assert(QAWarmSlot[3]==1 and QAWarmSlot[4]==1 and QAWarmSlot[5]==1); print('QA_REWARD_COLD '..QAColdSlot[2]..' '..QAWarmSlot[1])"
     },
     {
       "op": "lua",
@@ -170,6 +205,10 @@
       "op": "lua_wait",
       "condition": "GetItemCount(6078)==1 and not GetQuestItemLink('reward',1)",
       "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "QAQuestReadClosed('reward')"
     }
   ]
 }

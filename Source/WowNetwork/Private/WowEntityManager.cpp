@@ -46,6 +46,38 @@ bool FWowEntityManager::HasInventoryItemEntry(uint32 Entry, bool bIncludeBank) c
         [Entry](const FWowItemEntity& Item) { return Item.GetField(ObjectField::ENTRY) == Entry; });
 }
 
+uint32 FWowEntityManager::GetQuestDialogRewardXP(const FWowQuestDetails& Quest) const
+{
+    const auto* Player = GetLocalPlayer();
+    const uint32 MaxLevel = Player ? Player->GetField(PlayerField::MAX_LEVEL) : 0;
+    // Until the private cap field is known, the packet is the only XP preview.
+    return Player && MaxLevel && Player->GetField(UnitField::LEVEL) >= MaxLevel ? 0 : Quest.RewardXP;
+}
+
+bool FWowEntityManager::CanCompleteQuestRequest(const FWowQuestDetails& Quest) const
+{
+    if (!Quest.RequestedItems.IsSet() || !Quest.RequestedItems->bCanComplete || !GetLocalPlayer()) return false;
+    const auto& RequiredItems = Quest.RequestedItems->Items;
+    if (RequiredItems.IsEmpty()) return true;
+
+    // 12340 adds its normal inventory locations to the bank search, counting only observed items.
+    const auto OwnedItems = GetInventoryItems(/*IncludeBank=*/true);
+    for (const auto& Required : RequiredItems)
+    {
+        uint64 Count = 0;
+        for (const auto* Item : OwnedItems)
+        {
+            if (Item->GetField(ObjectField::ENTRY) != Required.ItemId) continue;
+            const bool bBroken = !Item->IsWrapped() && Item->GetField(ItemField::MAX_DURABILITY) &&
+                !Item->GetField(ItemField::DURABILITY);
+            if (bBroken || (Item->GetItemFlags() & 0x10u)) continue;
+            Count += FMath::Max(0, Item->GetStackCount());
+        }
+        if (Count < Required.Count) return false;
+    }
+    return true;
+}
+
 namespace
 {
 EWowEntityKind ResolveEntityKind(uint32 TypeMask)

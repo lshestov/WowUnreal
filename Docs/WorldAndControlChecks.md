@@ -244,6 +244,37 @@ single pair measures the probe under these conditions only. The visible
 switch during loading, other sizes, temporal history and repeated timing
 controls remain open. The probe stays off by default.
 
+### Local geometry during flight
+
+Run [445](../Scripts/Verification/445-outland-loading-flight.json)
+in the same scene probe with continuous M2 capture and with the ordinary
+sky. Freeze the model phase at 0 and replay motion image 4 at its exact
+camera pose. Keep 1280×900, D3D12 SDR, AA 0 and screen percentage 100.
+
+With 6E2DA381BF53, the global streaming queue prevented all submissions
+for 692 frames with pending work. The ordinary sky lasted 3.552 seconds.
+With A2D7EADABAEC, the probe checks the camera tile and its neighbors,
+nearby building bounds and actual collision readiness. It checks the
+current roof and WMO floor even without camera motion. Failed building
+starts yield to other eligible placements before a retry.
+
+| Run | Submissions in frames with pending work | Motion image 4 difference | Settled GPU median on / off |
+| --- | ---: | ---: | ---: |
+| First | 1,461 / 1,645 | 155.06 | 1.093 / 0.611 ms |
+| Second | 1,405 / 1,610 | 155.06 | 1.124 / 0.628 ms |
+
+The difference is the mean maximum absolute channel difference across
+1,290 sky pixels against the ordinary replay. The previous result was
+0.25. Neither flight switched because of queued loading. Samples 10–13
+still show an unsupported sky layer for 0.936 and 0.938 seconds.
+The next sample is inside the rock, accounting for a further 0.302 and
+0.303 seconds of covered camera time. Keep that protection in place.
+
+The live [294](../Scripts/Verification/294-outland-live-camera.json)
+rerun covered 83 steps and 251 submissions, including a ground walk,
+mouse rotations, a two-layer overlap, map exit and return. The probe
+is optional and these measurements use a fixed resolution and phase.
+
 ## Live interface and movement checks
 
 Use disposable characters as described in [Interface verification](InterfaceVerification.md). On Windows Development A7A5EA3F8D1B, the following live checks used a separate realm with sound disabled.

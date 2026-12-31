@@ -314,6 +314,46 @@ uint32 QuestItemId(FWowLuaContext* C, const char* Type, double Row, bool bQuestL
     return Items && Items->IsValidIndex(Index) ? (*Items)[Index].ItemId : 0;
 }
 
+constexpr int32 QuestDialogItemSlots = 6;
+
+int PushQuestDialogItemCount(lua_State* L, const char* Type, bool bRequired = false)
+{
+    const auto* Rows = QuestTooltipItems(WowLuaApi::GetContext(L), Type, false);
+    int32 Count = 0;
+    if (Rows)
+    {
+        const int32 Limit = FMath::Min(Rows->Num(), QuestDialogItemSlots);
+        while (Count < Limit && (bRequired ? (*Rows)[Count].DisplayId : (*Rows)[Count].ItemId)) ++Count;
+    }
+    lua_pushinteger(L, Count);
+    return 1;
+}
+
+int PushQuestDialogItemInfo(lua_State* L)
+{
+    const char* Type = lua_tostring(L, 1);
+    const double Row = lua_tonumber(L, 2);
+    if (!Type || !lua_isnumber(L, 2) || !FMath::IsFinite(Row) || Row < 1 || Row >= QuestDialogItemSlots + 1 ||
+        (FCStringAnsi::Stricmp(Type, "required") && FCStringAnsi::Stricmp(Type, "reward") && FCStringAnsi::Stricmp(Type, "choice")))
+        return luaL_error(L, "Invalid quest item in GetQuestItemInfo(\"type\", index)");
+
+    auto* Context = WowLuaApi::GetContext(L);
+    const auto* Rows = QuestTooltipItems(Context, Type, false);
+    const int32 Index = int32(Row) - 1;
+    const auto* Entry = Rows && Rows->IsValidIndex(Index) ? &(*Rows)[Index] : nullptr;
+    const auto* Item = Entry ? WowLuaApi::QueryItemTemplate(Context, Entry->ItemId) : nullptr;
+    const auto* Player = Context && Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+    const FString Icon = WowLuaApi::ItemIconForUi(Context, 0, Entry ? Entry->DisplayId : 0);
+    const int32 Quality = Item ? (Item->InventoryType ? int32(Item->Quality) : -1) : 0;
+    lua_pushstring(L, Item ? TCHAR_TO_UTF8(*Item->Name) : "");
+    lua_pushstring(L, TCHAR_TO_UTF8(*Icon));
+    lua_pushinteger(L, Entry ? Entry->Count : (Rows ? 1 : 0));
+    lua_pushinteger(L, Quality);
+    if (!Player || !Item || WowLuaApi::CanUseItem(Context, *Item)) lua_pushinteger(L, 1);
+    else lua_pushnil(L);
+    return 5;
+}
+
 uint32 QuestRewardSpellId(FWowLuaContext* C, bool bQuestLog)
 {
     if (bQuestLog)
@@ -973,6 +1013,15 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     });
     RegisterPanel(L,"ToggleQuestLog",[](lua_State* S)->int { lua_getglobal(S,"ToggleFrame"); lua_getglobal(S,"QuestLogFrame"); lua_call(S,1,0); return 0; });
     RegisterPanel(L,"IsCurrentQuestFailed",[](lua_State* S)->int { const auto* Q=SelectedQuest(GetContext(S)); lua_pushboolean(S,Q && (Q->State&2)); return 1; });
+    RegisterPanel(L,"GetSuggestedGroupNum",[](lua_State* S)->int {
+        const auto* Quest = QuestDialog(GetContext(S));
+        lua_pushinteger(S, Quest ? Quest->SuggestedPlayers : 0);
+        return 1;
+    });
+    RegisterPanel(L,"GetNumQuestChoices",[](lua_State* S)->int { return PushQuestDialogItemCount(S, "choice"); });
+    RegisterPanel(L,"GetNumQuestItems",[](lua_State* S)->int { return PushQuestDialogItemCount(S, "required", true); });
+    RegisterPanel(L,"GetNumQuestRewards",[](lua_State* S)->int { return PushQuestDialogItemCount(S, "reward"); });
+    RegisterPanel(L,"GetQuestItemInfo",PushQuestDialogItemInfo);
     RegisterPanel(L,"GetQuestLogGroupNum",[](lua_State* S)->int { auto* C=GetContext(S); const auto* Q=QuestData(C,SelectedQuest(C)); lua_pushinteger(S,Q?Q->Group:0); return 1; });
     RegisterPanel(L,"GetQuestGreenRange",[](lua_State* S)->int {
         const auto* C = GetContext(S);
@@ -1032,6 +1081,31 @@ void WowLuaApi::RegisterPanelApi(lua_State* L)
     RegisterPanel(L,"GetNumQuestLogChoices",[](lua_State* S)->int { auto* C=GetContext(S); const auto* Q=QuestData(C,SelectedQuest(C)); lua_pushinteger(S,Q?Q->Choices.Num():0); return 1; });
     RegisterPanel(L,"GetQuestLogRewardInfo",[](lua_State* S)->int { return QuestRewardInfo(S,false); });
     RegisterPanel(L,"GetQuestLogChoiceInfo",[](lua_State* S)->int { return QuestRewardInfo(S,true); });
+    RegisterPanel(L,"GetRewardXP",[](lua_State* S)->int {
+        const auto* C = GetContext(S);
+        const auto* Q = DialogReward(C);
+        lua_pushinteger(S, Q ? C->ConnectionManager->PacketHandler.EntityManager.GetQuestDialogRewardXP(*Q) : 0);
+        return 1;
+    });
+    RegisterPanel(L,"GetRewardMoney",[](lua_State* S)->int {
+        const auto* Q = DialogReward(GetContext(S));
+        lua_pushinteger(S, Q ? Q->RewardMoney : 0);
+        return 1;
+    });
+    RegisterPanel(L,"GetQuestMoneyToGet",[](lua_State* S)->int {
+        const auto* Q = QuestDialog(GetContext(S));
+        const uint32 Money = Q ? (Q->RequestedItems.IsSet() ? Q->RequestedItems->Money : Q->RequiredMoney) : 0;
+        lua_pushinteger(S, Money);
+        return 1;
+    });
+    RegisterPanel(L,"IsQuestCompletable",[](lua_State* S)->int {
+        const auto* C = GetContext(S);
+        const auto* Q = QuestDialog(C);
+        if (Q && C->ConnectionManager->PacketHandler.EntityManager.CanCompleteQuestRequest(*Q))
+            lua_pushinteger(S, 1);
+        else lua_pushnil(S);
+        return 1;
+    });
     RegisterPanel(L,"GetRewardHonor",[](lua_State* S)->int { const auto* Q = DialogReward(GetContext(S)); lua_pushinteger(S, Q ? Q->HonorTenths / 10 : 0); return 1; });
     RegisterPanel(L,"GetRewardTalents",[](lua_State* S)->int { const auto* Q = DialogReward(GetContext(S)); lua_pushinteger(S, Q ? Q->Talents : 0); return 1; });
     RegisterPanel(L,"GetRewardArenaPoints",[](lua_State* S)->int { const auto* Q = DialogReward(GetContext(S)); lua_pushinteger(S, Q ? Q->ArenaPoints : 0); return 1; });

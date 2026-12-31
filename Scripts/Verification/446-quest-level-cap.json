@@ -1,0 +1,235 @@
+{
+  "description": "Quest 151 at level cap previews the server coin conversion with no experience on both detail and reward, then awards those coins through the normal controls.",
+  "qaRace": 1,
+  "qaClass": 1,
+  "qaLevel": 80,
+  "qaGm": true,
+  "qaSpawnEntry": 238,
+  "qaSpawnGuid": 62839,
+  "qaSpawnStatic": true,
+  "qaSpawnOffset": 2,
+  "width": 1280,
+  "height": 900,
+  "qaVerifyQuestReward": 151,
+  "qaPacketFrames": [
+    {
+      "name": "capped-offer",
+      "phase": "condition-offer",
+      "direction": "rx",
+      "opcode": "0188",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "capped-request-items",
+      "phase": "condition-progress",
+      "direction": "rx",
+      "opcode": "018B",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "capped-reward-offer",
+      "phase": "cap-reward",
+      "direction": "rx",
+      "opcode": "018D",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "capped-choose-reward",
+      "phase": "cap-claim",
+      "direction": "tx",
+      "opcode": "018E",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 16,
+      "maxBytes": 16
+    },
+    {
+      "name": "capped-receipt",
+      "phase": "cap-claim",
+      "direction": "rx",
+      "opcode": "0191",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 24,
+      "maxBytes": 24
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 110
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 50
+    },
+    {
+      "op": "time",
+      "minutes": 720
+    },
+    {
+      "op": "select_entry",
+      "entry": 238,
+      "timeout": 20
+    },
+    {
+      "op": "approach",
+      "range": 3,
+      "timeout": 22
+    },
+    {
+      "op": "lua",
+      "code": "local who=UnitName('player'); assert(who and who:match('^Uiq[a-z]+$')); assert(UnitName('target')=='Verna Furlbrow' and not UnitIsPlayer('target')); assert(GetItemCount(1528)==0); function QAConditionQuest() for i=1,GetNumQuestLogEntries() do if select(9,GetQuestLogTitle(i))==151 then return i end end end; assert(not QAConditionQuest())"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE condition-offer')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Poor Old Blanchy",
+      "timeout": 18
+    },
+    {
+      "op": "quest",
+      "id": 151,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog",
+      "id": 151,
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitLevel('player')==80 and GetRewardXP()==0 and GetRewardMoney()>0 and GetQuestMoneyToGet()==0); QAAtCapStart=UnitXP('player'); QAAtCapCoin=GetRewardMoney()"
+    },
+    {
+      "op": "capture",
+      "name": "01-capped-offer-coin-no-xp"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Accept",
+      "label": "accept-blanchy",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 15
+    },
+    {
+      "op": "wait_quest",
+      "id": 151,
+      "timeout": 18
+    },
+    {
+      "op": "wait_dialog_closed",
+      "timeout": 10
+    },
+    {
+      "op": "select_entry",
+      "entry": 238,
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "local who=UnitName('player'); assert(who and who:match('^Uiq[a-z]+$')); assert(UnitName('target')=='Verna Furlbrow' and not UnitIsPlayer('target')); SendChatMessage('.additem '..who..' 1528 8','SAY')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QAConditionQuest() and GetItemCount(1528)==8",
+      "timeout": 15
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE condition-progress')"
+    },
+    {
+      "op": "interact"
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Poor Old Blanchy",
+      "timeout": 18
+    },
+    {
+      "op": "quest",
+      "id": 151,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog",
+      "id": 151,
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsQuestCompletable()==1 and GetQuestMoneyToGet()==0",
+      "timeout": 12
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Continue",
+      "enabled": true,
+      "timeout": 12
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cap-reward')"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Continue",
+      "label": "continue-at-cap",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 15
+    },
+    {
+      "op": "wait_dialog_text",
+      "text": "Complete Quest",
+      "enabled": true,
+      "timeout": 16
+    },
+    {
+      "op": "lua",
+      "code": "assert(GetRewardXP()==0 and GetRewardMoney()==QAAtCapCoin and GetQuestMoneyToGet()==0); QAAtCapBefore=GetMoney()"
+    },
+    {
+      "op": "capture",
+      "name": "02-capped-reward-coin-no-xp"
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE cap-claim')"
+    },
+    {
+      "op": "dialog_button",
+      "text": "Complete Quest",
+      "label": "claim-capped-reward",
+      "click": true,
+      "nativeMouse": true,
+      "timeout": 15
+    },
+    {
+      "op": "wait_quest_removed",
+      "id": 151,
+      "timeout": 15
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitXP('player')==QAAtCapStart and GetMoney()==QAAtCapBefore+QAAtCapCoin and GetItemCount(1528)==0",
+      "timeout": 14
+    },
+    {
+      "op": "capture",
+      "name": "03-coins-awarded-xp-unchanged"
+    }
+  ]
+}
