@@ -160,6 +160,8 @@ struct FWowLuaContext
     TSharedPtr<struct FWowReputationPanel> ReputationPanel;
     TFunction<void(const FString&, bool)> RunBindingCommand;
     TFunction<void()> CancelScriptBindings;
+    TFunction<bool()> InWorldCinematic;
+    TFunction<void()> StopWorldCinematic;
     TFunction<void()> ReloadUI;
     WowDisplay::FStartupDisplay StartupDisplay;
     TFunction<void(int64,const FWowGuildEmblem&,uint32)> TabardPreview;

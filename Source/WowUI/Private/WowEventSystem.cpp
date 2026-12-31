@@ -581,6 +581,7 @@ void FWowEventSystem::SetFrameScript(int64 Handle, const FString& ScriptName, co
 	//   OnShow/OnHide/OnLoad: function(self)
 	//   OnEnter/OnLeave: function(self, motion)
 	//   OnMouseDown/Up: function(self, button)
+    //   OnKeyDown/Up: function(self, key)
 	//   OnValueChanged: function(self, value)
 	//   OnTextChanged: function(self, userInput)
 	//   OnChar: function(self, text)
@@ -605,6 +606,8 @@ void FWowEventSystem::SetFrameScript(int64 Handle, const FString& ScriptName, co
 		Params = TEXT("self, motion, ...");
 	else if (ScriptName == TEXT("OnMouseDown") || ScriptName == TEXT("OnMouseUp"))
 		Params = TEXT("self, button, ...");
+    else if (ScriptName == TEXT("OnKeyDown") || ScriptName == TEXT("OnKeyUp"))
+        Params = TEXT("self, key, ...");
 	else if (ScriptName == TEXT("OnValueChanged"))
 		Params = TEXT("self, value, ...");
     else if (ScriptName == TEXT("OnColorSelect"))

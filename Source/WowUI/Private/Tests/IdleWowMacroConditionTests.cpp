@@ -12,6 +12,7 @@
 #include "UObject/StrongObjectPtr.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && __has_include("lua.h")
+#include "InputCoreTypes.h"
 namespace
 {
 struct FMacroConditionFixture
@@ -52,6 +53,96 @@ bool FHudMacroConditions::RunTest(const FString&)
     FString Checks;
     if(!TestTrue(TEXT("Read dedicated macro condition scenarios"),FFileHelper::LoadFileToString(Checks,*FPaths::Combine(FPaths::ProjectDir(),TEXT("Scripts/Verification/MacroConditions.lua"))))) return false;
     return TestTrue(TEXT("Condition matrix and actual stock command success/refusal boundaries"),F.Lua.ExecuteString(Checks,TEXT("=MacroConditions")));
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudMacroActionRange,"WowUnreal.Hud.MacroActionRange",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)
+bool FHudMacroActionRange::RunTest(const FString&)
+{
+    FMpqManager Mpq;
+    if (!TestTrue(TEXT("Open local client DBCs"),OpenClientData(Mpq))) return false;
+    auto& Dbc=FDbcStore::Get();
+    if (!Dbc.IsLoaded()) Dbc.LoadAll(Mpq);
+    if (!Dbc.IsDeferredLoaded()) Dbc.LoadDeferred(Mpq);
+    constexpr uint32 HealSpell=2050;
+    if (!TestNotNull(TEXT("Lesser Heal is in the local spell data"),Dbc.Spells().GetById(HealSpell))) return false;
+
+    FMacroConditionFixture F;
+    bool Shift=false;
+    F.Context.KeyDown=[&Shift](const FKey& Key) { return Shift && Key==EKeys::LeftShift; };
+    auto& Handler=F.Connection->PacketHandler;
+    Handler.KnownSpells.Add(HealSpell);
+    Handler.ActionButtons.SetNumZeroed(144);
+    Handler.ActionButtons[0]=HealSpell;
+    Handler.ActionButtons[1]=(128u<<24)|1251;
+    auto& Entities=Handler.EntityManager;
+    Entities.LocalPlayerGuid=1;
+    for (uint64 Guid : {1u,2u,3u})
+    {
+        auto& Unit=Entities.PromoteToTyped(Guid,WowTypeMask::OBJECT|WowTypeMask::UNIT|WowTypeMask::PLAYER);
+        Unit.SetField(UnitField::HEALTH,100);
+        Unit.SetField(UnitField::MAXHEALTH,100);
+        Unit.SetField(UnitField::BYTES_0,(1u<<24)|(5u<<8)|1u);
+        if (Guid==1) continue;
+        FWowGroupMember Member;
+        Member.Guid=Guid;
+        Handler.GroupInfo.Members.Add(Member);
+    }
+    auto* Focus=Entities.Find(2);
+    Focus->Movement.Position=FVector(55,0,0);
+    Entities.Find(3)->Movement.Position=FVector(4,0,0);
+    F.Context.FocusGuid=2;
+    F.Connection->SendSetSelection(3);
+
+    // A cached test item references a real targeted spell so the item path can
+    // exercise the same range data and can also be tested without its template.
+    FWowItemTemplate Template;
+    Template.Id=1251;
+    Template.UseSpellId=HealSpell;
+    Handler.ItemTemplates.Add(1251,Template);
+
+    const auto Check=[&F,this](const TCHAR* Name,const TCHAR* Lua)
+    { return TestTrue(Name,F.Lua.ExecuteString(Lua)); };
+    if (!Check(TEXT("Create focus, implicit and conditional item macros"),TEXT(R"LUA(
+        local heal=assert(GetSpellInfo(2050))
+        local function place(slot,name,body)
+            local macro=CreateMacro(name,1,body,true)
+            PickupMacro(macro)
+            PlaceAction(slot)
+            assert(GetActionInfo(slot)=='macro')
+            return macro
+        end
+        QARangeFocus=place(84,'RangeFocus','#showtooltip\n/cast [@focus,help,nodead] '..heal)
+        place(85,'RangeSelected','/cast '..heal)
+        QARangeChoice=place(86,'RangeChoice','#showtooltip [mod:shift,@focus] item:1251; [@player] '..heal..'\n/cast [@player] '..heal)
+        place(87,'RangeItem','/use [@focus] item:1251')
+        place(88,'RangeNone','#showtooltip none\n/cast [@focus] '..heal)
+    )LUA"))) return false;
+
+    Check(TEXT("Range follows focus while an explicit API unit takes precedence"),TEXT(R"LUA(
+        assert(IsActionInRange(84)==0 and IsActionInRange(84,'player')==1)
+        assert(IsActionInRange(84,'nosuchunit')==0 and IsActionInRange(85)==1)
+        assert(IsActionInRange(1)==1 and IsActionInRange(2)==1 and IsActionInRange(88)==nil)
+    )LUA"));
+    Check(TEXT("Conditional display selects a spell without Shift"),TEXT(
+        "assert(select(3,GetMacroSpell(QARangeChoice))==2050 and IsActionInRange(86)==1)"));
+    Shift=true;
+    Check(TEXT("Conditional display and use macros resolve the item spell"),TEXT(
+        "assert(GetMacroSpell(QARangeChoice)==nil and IsActionInRange(86)==0 and IsActionInRange(87)==0)"));
+    Focus->Movement.Position=FVector(5,0,0);
+    Check(TEXT("A moving focus changes all three range results"),TEXT(
+        "assert(IsActionInRange(84)==1 and IsActionInRange(86)==1 and IsActionInRange(87)==1)"));
+    Handler.ItemTemplates.Remove(1251);
+    Check(TEXT("Without an item use spell both item ranges are unknown"),TEXT(
+        "assert(IsActionInRange(86)==nil and IsActionInRange(87)==nil and IsActionInRange(2)==nil and IsActionInRange(84)==1)"));
+    Handler.ItemTemplates.Add(1251,Template);
+
+    F.Context.FocusGuid=0;
+    Check(TEXT("Missing condition target and missing resolved GUID are different cases"),TEXT(
+        "assert(IsActionInRange(84)==nil and IsActionInRange(85)==1 and IsActionInRange(86)==1 and IsActionInRange(87)==1)"));
+    F.Connection->SendSetSelection(0);
+    Check(TEXT("No target returns nil and an explicit player still works"),TEXT(
+        "assert(IsActionInRange(1)==nil and IsActionInRange(85)==nil and IsActionInRange(86)==nil and IsActionInRange(87)==nil and IsActionInRange(85,'player')==1)"));
+    return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudMacroConditionState,"WowUnreal.Hud.MacroConditionState",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ProductFilter)

@@ -349,6 +349,59 @@ The live controls use swimming in Crystal Lake (69) and the mounted
 flight route (83). Remote players in a second client and other model
 forms still need live comparison.
 
+### First login and camera return
+
+The default disposable player has already seen the introduction.
+`qaFirstLoginCinematic` opts a newly created, offline character into
+the normal first-login exchange once. The runner verifies ownership
+and the server's first-login flag before changing the cinematic field.
+A second session uses the state saved by the realm.
+
+The client retains the server's sequence ID through login verification.
+It loads CinematicSequences, CinematicCamera and the referenced camera
+model from the current data archives. The camera moves independently of
+the player. Terrain streaming follows the shot and retains the player's
+nearby tiles. A request can contain up to eight cameras. Each camera
+that starts sends one empty 00FB. Completion or a skip sends one empty
+00FC for the active request. A replaced request, a transfer to a new
+world or disconnect cannot complete the next request.
+
+Run the following checks on an isolated realm with sound enabled.
+
+* [Human, Escape and re-entry](../Scripts/Verification/467-first-login-skip.json)
+  checks movement input during the shot, then after the skip. Check the yellow quest marker on Deputy Willem before
+  the first step. The second
+  login must show the normal HUD without any 00FA, 00FB or 00FC.
+* [Human, full flight](../Scripts/Verification/468-first-login-complete.json)
+  follows sequence 81 and camera 142 for 87.467 seconds. Inspect the opening,
+  the road, the approach to Northshire and the restored character view.
+* [Forsaken, repeated stop](../Scripts/Verification/469-first-login-stop-lua.json)
+  uses sequence 2 and camera 2. Two calls to `StopCinematic()` during the
+  same frame must produce one stop event and one completion.
+* [Trade during the introduction](../Scripts/Verification/470-first-login-trade.json)
+  checks one silent 0118 reply during the shot. After the skip, the same
+  partner can open trade. Cancel the empty deal through the visible button.
+
+`wait_cinematic` checks the viewport camera cache against the active view
+target and the terrain streaming focus. It records camera position, angles,
+field of view, time, local player position and audio bytes. The editor test
+`WowUnreal.Cinematic.OriginalTracks` compares the human and orc tracks with
+points calculated from the original camera keys and table origins.
+It also checks missing and damaged assets. The realm uses the active camera
+for visibility. Defer the questgiver status query until control returns,
+then request the local list immediately even if the previous polling
+interval has yet to expire.
+
+On Windows Development 5E132981D7BB, the full shot ended at 87.470 s.
+The earlier run made 40 status queries between the camera start and
+completion. The repeat made zero during the shot. Both human runs
+showed status 8 and the yellow marker before moving. At nine samples
+across the four checks the maximum position difference from a separate
+evaluation of the 12340 data was 0.0018 yards. The check used the recorded
+elapsed time, the viewport aspect ratio and the original camera formulas.
+Screen sizes were 1280 × 900, 1280 × 720 and 1024 × 768. These races each
+use one camera. A live transition between two tracks remains untested.
+
 ## Live interface and movement checks
 
 Use disposable characters as described in [Interface verification](InterfaceVerification.md). On Windows Development A7A5EA3F8D1B, the following live checks used a separate realm with sound disabled.

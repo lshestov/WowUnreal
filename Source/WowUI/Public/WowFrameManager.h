@@ -318,6 +318,7 @@ public:
 	/** Post-load pass: hide children of hidden parents (catches frames made visible
 	 *  before their parent's OnLoad script hid the parent) */
 	void SyncChildVisibility();
+    void SetWorldCinematicFrame(TOptional<int64> Handle);
 
 	/** Recursively invalidate cached FrameRects for a frame and all descendants */
 	void InvalidateFrameRectsRecursive(int64 Handle);
@@ -456,6 +457,7 @@ private:
 	int64 HoverFrameHandle = -1;
 	TSet<int64> FramesDispatchingClick;
 	int64 FrameAboveNativeWindows = -1;
+    TOptional<int64> WorldCinematicFrame;
     int64 FocusedEditHandle=-1;
     uint32 EditFocusRevision=0;
     int64 ChatEditBeforeButtonPress = -1;

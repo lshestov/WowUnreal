@@ -89,7 +89,7 @@ local function displayItem(action)
 end
 
 local function displayAction(body)
-    local action,command,detailed,dynamic,conditional
+    local action,command,detailed,dynamic,conditional,target
     for line in body:gmatch('[^\r\n]+') do
         local token,args=line:match('^%s*(%S+)%s*(.-)%s*$')
         token=token and token:lower()
@@ -98,15 +98,15 @@ local function displayAction(body)
         if kind and args~='' then
             if args=='none' then break end
             if not action then
-                local option=SecureCmdOptionParse(args)
-                if option and option~='' then action,command=option,kind end
+                local option,unit=SecureCmdOptionParse(args)
+                if option and option~='' then action,command,target=option,kind,unit end
             end
             conditional=conditional or args:sub(1,1)=='['
             dynamic=dynamic or conditional or args:match('^%d') or kind=='sequence'
             if kind=='show' or not dynamic then break end
         end
     end
-    return action,command,detailed,conditional
+    return action,command,detailed,conditional,target
 end
 
 local function resolveDisplayAction(value,action,command)
@@ -133,9 +133,9 @@ local function resolveDisplayAction(value,action,command)
 end
 
 local function presentation(value)
-    local action,command,detailed,conditional=displayAction(value.body)
+    local action,command,detailed,conditional,target=displayAction(value.body)
     local spell,item=resolveDisplayAction(value,action,command)
-    return spell,item,detailed,conditional
+    return spell,item,detailed,conditional,target
 end
 
 function _IdleWowMacroTooltip(wire)
@@ -297,6 +297,7 @@ end
 function _IdleWowRunMacroWire(uid) local value,index=_IdleWowMacroByWire(uid); if not value then return false end; execute(value.body,index); return true end
 
 local oldInfo,oldTexture,oldText,oldHas,oldCooldown,oldCount,oldUsable,oldCursor=GetActionInfo,GetActionTexture,GetActionText,HasAction,GetActionCooldown,GetActionCount,IsUsableAction,GetCursorInfo
+local oldRange=IsActionInRange
 local function actionMacro(slot)
     local kind,uid=oldInfo(slot)
     if kind=='macro' then local value,index=_IdleWowMacroByWire(uid); return value,index,true end
@@ -399,6 +400,14 @@ function GetActionCount(slot)
     if not value then return 0 end
     local _,item=presentation(value)
     return item and GetItemCount(item) or 0
+end
+function IsActionInRange(slot,unit)
+    local value,_,macro=actionMacro(slot)
+    if not macro then return oldRange(slot,unit) end
+    if not value then return nil end
+    local spell,item,_,_,target=presentation(value)
+    if not spell and not item then return nil end
+    return _IdleWowMacroActionInRange(spell,item,unit,target)
 end
 function IsUsableAction(slot) local value,index,macro=actionMacro(slot); if macro then local _,_,spell=GetMacroSpell(index); if spell then return IsUsableSpell(spell) end; return value~=nil,false end; return oldUsable(slot) end
 function GetCursorInfo() local kind,id,detail=oldCursor(); if kind=='macro' then local _,index=_IdleWowMacroByWire(id); return kind,index end; return kind,id,detail end

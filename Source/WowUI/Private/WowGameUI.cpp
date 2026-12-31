@@ -353,6 +353,11 @@ void UWowGameUI::CreateWidgets()
     UE_LOG(LogWowGameUI, Log, TEXT("Created WoW game UI widgets"));
 }
 
+void UWowGameUI::SetCinematicMode(bool bActive)
+{
+    if (WindowRoot) WindowRoot->SetVisibility(bActive ? EVisibility::Collapsed : EVisibility::SelfHitTestInvisible);
+}
+
 void UWowGameUI::AddWidgetsToViewport()
 {
     if (!GEngine || !GEngine->GameViewport || WindowRoot.IsValid()) return;

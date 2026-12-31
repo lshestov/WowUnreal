@@ -1685,6 +1685,7 @@ void AWowGameplayController::Tick(float DeltaTime)
         else CancelAutoFollow();
     }
 	TickGameplayProbe();
+    TickWorldCinematic();
     FVector2D WorldPointer;
     if(GetWorldPointer(WorldPointer))
     {
@@ -1760,19 +1761,19 @@ void AWowGameplayController::Tick(float DeltaTime)
 		// Update cooldown overlay animations
 		UIManager->GetFrameManager()->TickCooldowns();
 		const auto* Frames = UIManager->GetFrameManager();
-		const bool OverWorld = Pointer.X >= 0 && Pointer.Y >= 0 && !Frames->IsPointerOverFrame()
+		const bool OverWorld = !WorldCinematic && Pointer.X >= 0 && Pointer.Y >= 0 && !Frames->IsPointerOverFrame()
 			&& !OverNativeWindow;
 		const uint64 Mouseover = OverWorld && !LeftWorldPress.Dragged && !RightWorldPress.Dragged
 			? GetWorldUnitAtScreen(Pointer.X, Pointer.Y) : 0;
 		UpdateGameObjectHover(Mouseover);
 		UIManager->TickWorldImages(GetWorld(), Mouseover, CanTargetGameObjectWithItem(Mouseover));
-        UpdateGameplayCursor(*this, UIManager->HasSoftwareCursor() ? EMouseCursor::None : EMouseCursor::Default);
+        UpdateGameplayCursor(*this, WorldCinematic || UIManager->HasSoftwareCursor() ? EMouseCursor::None : EMouseCursor::Default);
 		LastWidgetMilliseconds=FPlatformTime::ToMilliseconds64(FPlatformTime::Cycles64()-PartStarted);
 
 
 	}
 
-    UpdateGroundSpellReticle();
+    if (!WorldCinematic) UpdateGroundSpellReticle();
 
 	// Update tooltip manager
 	if (TooltipManager && FSlateApplication::IsInitialized())
@@ -1874,6 +1875,7 @@ void AWowGameplayController::Tick(float DeltaTime)
 
 void AWowGameplayController::PrepareCharacterSelect()
 {
+    EndWorldCinematic(false);
     if (auto* BarberPawn = BarberCameraPawn.Get()) BarberPawn->SetBarberCameraPose({});
     BarberCameraPawn.Reset();
     BarberPreviewAppearance.Reset();
@@ -2469,6 +2471,17 @@ void AWowGameplayController::CancelScriptBindings()
 bool AWowGameplayController::InputKey(const FInputKeyEventArgs& Params)
 {
 	if(GameplayProbe && !bProbeSyntheticKeyboard) return true;
+    if (WorldCinematic)
+    {
+        if (Params.Event == IE_Pressed)
+        {
+            if (UIManager && UIManager->IsWorldCinematicActive())
+                UIManager->DispatchWorldCinematicKey(FWowKeyBindings::KeyName(Params.Key));
+            else if (Params.Key == EKeys::Escape)
+                RequestCinematicStop();
+        }
+        return true;
+    }
 	const bool Wheel=Params.Key==EKeys::MouseScrollUp || Params.Key==EKeys::MouseScrollDown;
 	const bool PrimaryMouse=Params.Key==EKeys::LeftMouseButton || Params.Key==EKeys::RightMouseButton;
 	if (PrimaryMouse && Params.Event == IE_Pressed && UIManager && UIManager->GetFrameManager())

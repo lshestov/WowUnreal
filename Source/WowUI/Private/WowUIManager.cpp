@@ -127,6 +127,8 @@ void UWowUIManager::InitializeCore()
 	UIContext->EventSystem = EventSystem.Get();
 	UIContext->FrameManager = FrameManager.Get();
 	UIContext->ReloadUI = [this] { bReloadRequested = true; };
+    UIContext->InWorldCinematic = [this] { return IsWorldCinematicActive(); };
+    UIContext->StopWorldCinematic = [this] { RequestWorldCinematicStop(); };
 	WowLuaApi::SetContext(LuaVM->GetState(), UIContext);
 	ModelRenderer=MakeShared<FWowUiModelRenderer>(*FrameManager,*UIContext);
 	MapRenderer=MakeShared<FWowUiMapRenderer>(*FrameManager,*UIContext);
@@ -155,6 +157,10 @@ void UWowUIManager::InitializeCore()
 
 void UWowUIManager::Deinitialize()
 {
+    EndWorldCinematic();
+    if (WorldCinematicOverlay && GEngine && GEngine->GameViewport)
+        GEngine->GameViewport->RemoveViewportWidgetContent(WorldCinematicOverlay.ToSharedRef());
+    WorldCinematicOverlay.Reset();
 	if (ConnectionManager)
 	{
         ConnectionManager->ClassifySelection.Unbind();
@@ -488,6 +494,7 @@ void UWowUIManager::LoadUI(FMpqManager* Mpq, FWowAssetCache* AssetCache)
 	}
 
 	bUILoaded = true;
+    if (bWorldCinematicActive) ShowWorldCinematicUi();
 
 	UE_LOG(LogWowUIManager, Log, TEXT("WoW UI loaded successfully (%d frames total)"),
 		FrameManager ? FrameManager->GetFrameCount() : 0);
@@ -577,6 +584,7 @@ void UWowUIManager::SetRootCanvas(UCanvasPanel* Canvas)
 
 		UE_LOG(LogWowUIManager, Log, TEXT("Created bag and character panel UI"));
 	}
+    ApplyWorldUiVisibility();
 }
 
 void UWowUIManager::RaiseItemTooltips()
@@ -627,6 +635,12 @@ void UWowUIManager::SetBindingCommandDispatcher(TFunction<void(const FString&, b
 void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid, bool bWorldItemTargetUnderPointer)
 {
     DispatchWorldEntryEvents();
+    if (bWorldCinematicActive)
+    {
+        UpdateWorldCinematicBars();
+        MouseoverGuid = 0;
+        bWorldItemTargetUnderPointer = false;
+    }
     if (bUILoaded && ConnectionManager && ConnectionManager->GetState() == EWowSessionState::WorldInGame)
     {
         ConnectionManager->PacketHandler.RefreshQuestResetTimer(FPlatformTime::Seconds());
@@ -682,7 +696,7 @@ void UWowUIManager::TickWorldImages(UWorld* World, uint64 MouseoverGuid, bool bW
             WowLuaApi::UpdateBarberShopUi(LuaVM->GetState());
         }
     }
-    if(bUILoaded && CursorRenderer && LuaVM) CursorRenderer->Tick(LuaVM->GetState());
+    if(bUILoaded && CursorRenderer && LuaVM && !bWorldCinematicActive) CursorRenderer->Tick(LuaVM->GetState());
     if(ModelRenderer) ModelRenderer->Tick(World);
     if(bUILoaded && LuaVM) FWowCombatTextUi::Tick(LuaVM->GetState(),World);
     const double Now=FPlatformTime::Seconds();
@@ -834,7 +848,7 @@ void UWowUIManager::MapCommand(int32 Command)
 
 void UWowUIManager::ProcessPendingReload()
 {
-    if(!bReloadRequested || !bUILoaded || !RootCanvas || !LoadedMpq || !LoadedCache) return;
+    if(!bReloadRequested || !bUILoaded || !RootCanvas || !LoadedMpq || !LoadedCache || bWorldCinematicActive) return;
     bReloadRequested=false;
     // The popup and its callbacks belong to the VM that is about to be retired.
     if(ConnectionManager) ConnectionManager->ClearPendingItemBinding();
@@ -888,14 +902,28 @@ void UWowUIManager::ProcessPendingReload()
 
 void UWowUIManager::SetWorldUiVisible(bool Visible)
 {
-    if (!Visible) bWorldEntryPending = false;
-    if(RootCanvas) RootCanvas->SetVisibility(Visible?ESlateVisibility::SelfHitTestInvisible:ESlateVisibility::Collapsed);
-    if(RaisedFrameCanvas) RaisedFrameCanvas->SetVisibility(Visible?ESlateVisibility::SelfHitTestInvisible:ESlateVisibility::Collapsed);
-    if(CursorCanvas) CursorCanvas->SetVisibility(Visible?ESlateVisibility::HitTestInvisible:ESlateVisibility::Collapsed);
-    if(UIOverlay) UIOverlay->SetVisibility(Visible?EVisibility::SelfHitTestInvisible:EVisibility::Collapsed);
+    bWorldUiVisible = Visible;
+    if (!Visible)
+    {
+        bWorldEntryPending = false;
+        EndWorldCinematic();
+    }
+    ApplyWorldUiVisibility();
 }
 
-bool UWowUIManager::HasSoftwareCursor() const { return bUILoaded && UIContext && (UIContext->SoftwareCursorVisible || UIContext->CursorHidden); }
+void UWowUIManager::ApplyWorldUiVisibility()
+{
+    const bool bShowHud = bWorldUiVisible && !bWorldCinematicActive;
+    if (RootCanvas) RootCanvas->SetVisibility(bWorldUiVisible ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+    if (RaisedFrameCanvas) RaisedFrameCanvas->SetVisibility(bShowHud ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+    if (CursorCanvas) CursorCanvas->SetVisibility(bShowHud ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+    if (UIOverlay) UIOverlay->SetVisibility(bShowHud ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed);
+}
+
+bool UWowUIManager::HasSoftwareCursor() const
+{
+    return !bWorldCinematicActive && bUILoaded && UIContext && (UIContext->SoftwareCursorVisible || UIContext->CursorHidden);
+}
 
 bool UWowUIManager::CancelGuildBankItemCursor()
 {

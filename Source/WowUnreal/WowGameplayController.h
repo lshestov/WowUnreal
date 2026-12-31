@@ -71,7 +71,7 @@ public:
     TSet<FKey> PressedBindingKeys, HeldBindingCommands, PulsedBindingKeys;
     TMap<FKey, int32> HeldBonusButtons;
     bool bProbeSyntheticKeyboard=false;
-    bool CanAcceptNativeCharacter() const { return !GameplayProbe || bProbeSyntheticKeyboard; }
+    bool CanAcceptNativeCharacter() const { return !WorldCinematic && (!GameplayProbe || bProbeSyntheticKeyboard); }
 
     /** Connection manager for sending movement packets */
     UPROPERTY()
@@ -147,6 +147,11 @@ private:
     friend class FIdleWowGameObjectPosedSelection;
     friend class AWowPlayerCharacter;
     friend class FQueuedMeleeFeedbackTest;
+    TSharedPtr<struct FWowWorldCinematic> WorldCinematic;
+    void TickWorldCinematic();
+    void EndWorldCinematic(bool bNotifyServer);
+    void RequestCinematicStop();
+
     TSharedPtr<struct FWowGameplayProbe> GameplayProbe;
     bool bGameplayProbeChecked=false;
     TOptional<FVector2D> GameplayProbePointer;

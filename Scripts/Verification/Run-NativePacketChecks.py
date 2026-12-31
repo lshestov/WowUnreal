@@ -1081,6 +1081,20 @@ def check_movement_orders(log_file, own_guid, family):
     return {'framesForOwnedCharacter': frames, 'capsuleUpdates': capsules, 'compoundChildren': children}, checks
 
 
+def prepare_owned_first_login_cinematic(peer, fixture):
+    guid, account = int(fixture['guid']), int(fixture['accountId'])
+    if fixture.get('closed') is not False or peer.owned_account(fixture) != account:
+        raise RuntimeError('First-login cinematic requires a verified disposable account')
+    # AzerothCore sets AT_LOGIN_FIRST (0x20) on creation and removes it on first entry.
+    target = f'account={account} AND online=0 AND cinematic=1 AND (at_login & 32) <> 0'
+    if peer.sql(f'SELECT guid,name FROM idlewow_characters.characters WHERE {target};') != [[str(guid), fixture['character']]]:
+        raise RuntimeError('Expected the owned offline character before its first login')
+    updated = peer.sql(f'UPDATE idlewow_characters.characters SET cinematic=0 WHERE guid={guid} AND {target}; '
+                       'SELECT ROW_COUNT();')
+    if updated != [['1']]:
+        raise RuntimeError('Expected to enable exactly one owned first-login cinematic')
+
+
 def seed_equipment_baseline(peer, fixture):
     guid, account = int(fixture['guid']), int(fixture['accountId'])
     if peer.owned_account(fixture) != account:
@@ -1267,6 +1281,11 @@ def main():
     source = (args.spec or SPECS / CASES[args.route]).resolve()
     if source.parent != SPECS.resolve():
         parser.error('Use a scenario in the source verification directory')
+    spec_bytes = source.read_bytes()
+    spec = json.loads(spec_bytes.decode('utf-8-sig'))
+    first_login_cinematic = spec.get('qaFirstLoginCinematic', False)
+    if type(first_login_cinematic) is not bool:
+        parser.error('qaFirstLoginCinematic must be true or false')
 
     driver_path = ROOT / 'scripts/test-wowunreal-ui-primary.py'
     driver_hash = digest(driver_path)
@@ -1302,8 +1321,6 @@ def main():
         return tables
 
     baseline = state_fingerprint()
-    spec_bytes = source.read_bytes()
-    spec = json.loads(spec_bytes.decode('utf-8-sig'))
     generated = private / 'route.json'
     peer.write_json(generated, spec)
     sessions = []
@@ -1369,6 +1386,10 @@ def main():
             launch_args.append('-wowstreamprofile')
         if scenario.get('qaTramMinimapTrace'):
             launch_args.append('-wowtramminimapprobe')
+        # The primary driver gives the relog a different run name. The unique
+        # launch directory above prevents preparing this initial run twice.
+        if first_login_cinematic and run_name == args.name:
+            prepare_owned_first_login_cinematic(peer, fixture)
         with subprocess.Popen(launch_args, cwd=EXE.parents[3], startupinfo=startup,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
             try:

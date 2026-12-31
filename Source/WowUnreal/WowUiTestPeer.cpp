@@ -183,8 +183,11 @@ void FWowUiTestPeer::Tick()
         if(!WorldReady)
         {
             WorldReady=true; TArray<uint8> Data; Data.Append(reinterpret_cast<const uint8*>(&CharacterGuid),8);
-            Client->SendRawPacket(0x026A,Data); Client->SendRawPacket(0x00FC,{}); Client->SendNameQuery(int64(MasterGuid)); Status(TEXT("in_world"));
+            Client->SendRawPacket(0x026A,Data); Client->SendNameQuery(int64(MasterGuid)); Status(TEXT("in_world"));
         }
+        // The headless peer cannot play a camera track.
+        auto& Packets = Client->PacketHandler;
+        if (Packets.GetCinematicSequence()) Packets.FinishCinematic(Packets.GetCinematicRevision());
         if(Now-LastPing>10) {Client->SendKeepAlive(); LastPing=Now;}
         if(Walking && Now-WalkAt>=.1)
         {

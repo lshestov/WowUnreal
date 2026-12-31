@@ -933,9 +933,17 @@ void WowLuaApi::RegisterSettingsApi(lua_State* L)
         auto* C=GetContext(S); luaL_checktype(S,1,LUA_TTABLE); lua_getfield(S,1,"__handle"); const int64 H=lua_tointeger(S,-1); lua_pop(S,1);
         if(C && C->FrameManager) {const auto R=C->FrameManager->GetLayoutRect(C->FrameManager->FindFrame(TEXT("UIParent"))); C->FrameManager->SetFrameScale(H,R.W>0?FMath::Min(float(R.Z/R.W*.75),1.f):1.f);} return 0;
     });
-    // World playback currently has no cinematic camera mode. Stock modal
-    // dialogs still query this gate before displaying their confirmation.
-    Register(L,"InCinematic",[](lua_State* S)->int { lua_pushnil(S); return 1; });
+    Register(L, "InCinematic", [](lua_State* S)->int {
+        const auto* Context = GetContext(S);
+        if (Context && Context->InWorldCinematic && Context->InWorldCinematic()) lua_pushinteger(S, 1);
+        else lua_pushnil(S);
+        return 1;
+    });
+    Register(L, "StopCinematic", [](lua_State* S)->int {
+        const auto* Context = GetContext(S);
+        if (Context && Context->StopWorldCinematic) Context->StopWorldCinematic();
+        return 0;
+    });
     Register(L,"ShowingHelm",[](lua_State* S)->int { return ShowingSlot(S,PlayerField::EQUIPMENT_SLOT_HEAD); });
     Register(L,"ShowingCloak",[](lua_State* S)->int { return ShowingSlot(S,PlayerField::EQUIPMENT_SLOT_BACK); });
     Register(L,"ShowHelm",[](lua_State* S)->int { auto* C=GetContext(S); if(C && C->ConnectionManager) C->ConnectionManager->SendRawPacket(0x2B9,{uint8(lua_toboolean(S,1)!=0)}); return 0; });

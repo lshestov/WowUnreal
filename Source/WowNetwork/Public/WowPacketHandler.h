@@ -674,6 +674,11 @@ public:
     bool CorpseKnown=false,CorpseRequested=false;
     double CorpseDeadline=0;
     void ResetMapState();
+    uint32 GetCinematicSequence() const { return CinematicSequence; }
+    uint64 GetCinematicRevision() const { return CinematicRevision; }
+    bool NotifyCinematicCamera(uint64 Revision, int32 SegmentIndex);
+    bool FinishCinematic(uint64 Revision);
+    void ResetCinematic();
     struct FInstanceLockWarning
     {
         double Deadline = 0.0;
@@ -1254,6 +1259,9 @@ public:
 
 private:
     uint64 GossipMenuRevision = 0;
+    uint32 CinematicSequence = 0;
+    uint64 CinematicRevision = 0;
+    int32 NextCinematicSegment = 0;
     TOptional<uint8> PendingSheathMode;
     double PendingSheathUntil = 0.0;
     struct FLocalSpellCooldownRequest
@@ -1420,6 +1428,7 @@ private:
 
     // Individual handlers
     void HandleLoginVerifyWorld(FPacketReader& R);
+    void HandleTriggerCinematic(FPacketReader& R);
     void HandleLoginSetTimeSpeed(FPacketReader& R);
     void HandleUpdateObject(FPacketReader& R);
     void HandleCompressedUpdateObject(FPacketReader& R);

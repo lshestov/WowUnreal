@@ -16,6 +16,7 @@ struct FWowMinimapUiView
     FWowWmoLocation Location;
     int32 PortalDepth=99;
     double NextQuestgiverQuery=0,PingAt=0;
+    bool bRefreshAfterCinematic = false;
     bool Rotates=false,OwnsTooltip=false;
     FString CommonKey;
 

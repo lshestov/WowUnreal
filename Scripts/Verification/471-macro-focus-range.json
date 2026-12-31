@@ -1,0 +1,195 @@
+{
+  "description": "Compare a direct Lesser Heal and a macro targeting a friendly focus. Change range by walking, keep the player selected, clear focus, then return to the peer and verify the actual cast recipient.",
+  "qaClass": 5,
+  "qaLevel": 12,
+  "qaRace": 1,
+  "qaGm": false,
+  "qaLogoutOnFailure": true,
+  "qaPeer": true,
+  "peerClass": 1,
+  "peerLevel": 12,
+  "peerOffset": 28,
+  "peerOffsetY": 0,
+  "qaPosition": {
+    "map": 0,
+    "x": -9448.55,
+    "y": 68.236,
+    "z": 56.3225,
+    "facing": 3.141593
+  },
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "one-friendly-heal",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 1,
+      "maxCount": 1
+    },
+    {
+      "name": "no-cast-by-range-query",
+      "phase": "range-display",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "cast-once-by-macro",
+      "phase": "range-activation",
+      "direction": "tx",
+      "opcode": "012E",
+      "minCount": 1,
+      "maxCount": 1
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 120
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 40
+    },
+    {
+      "op": "peer_start",
+      "peer": 0,
+      "timeout": 55
+    },
+    {
+      "op": "peer_wait_for_primary",
+      "peer": 0,
+      "timeout": 15
+    },
+    {
+      "op": "peer_target",
+      "peer": 0,
+      "timeout": 10
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('target')==QAUiPeerName and UnitCanCooperate('player','target') and IsSpellKnown(2050) and GetActionBarPage()==1",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE range-display')\nassert(not HasAction(11) and not HasAction(12) and not GetCursorInfo() and not UnitExists('focus'))\nFocusUnit('target'); QARangeGuid=assert(UnitGUID('focus')); TargetUnit('player'); assert(UnitIsUnit('target','player'))\nlocal spell=assert(GetSpellInfo(2050))\nPickupSpell(assert(FindSpellBookSlotByID(2050)),'spell'); PlaceAction(12)\nQARangeMacro=assert(CreateMacro('QAfocus',1,'#showtooltip\\n/cast [@focus,help,nodead] '..spell,true))\nPickupMacro(QARangeMacro); PlaceAction(11)\nassert(GetActionInfo(11)=='macro' and GetActionInfo(12)=='spell')\nfunction QARangeCheck(label,want,direct)\n local r,g,b=ActionButton11HotKey:GetTextColor(); local R,G,B=ActionButton12HotKey:GetTextColor()\n local actual=IsActionInRange(11); local ref=IsActionInRange(12)\n print(('QA_RANGE %s macro=%s direct=%s override=%s key=%.3f,%.3f,%.3f refkey=%.3f,%.3f,%.3f'):format(label,tostring(actual),tostring(ref),tostring(IsActionInRange(11,'player')),r,g,b,R,G,B))\n assert(actual==want and ref==direct and UnitIsUnit('target','player'))\n if want==0 then assert(r>.9 and g<.2 and b<.2 and IsActionInRange(11,'player')==1) else assert(math.abs(r-g)<.05) end\n assert(math.abs(R-G)<.05)\nend"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "ActionButton11:IsVisible() and ActionButton12:IsVisible() and IsActionInRange(12,'focus')==1",
+      "timeout": 10
+    },
+    {
+      "op": "wait",
+      "seconds": 0.7
+    },
+    {
+      "op": "lua",
+      "code": "QARangeCheck('01-near',1,1)"
+    },
+    {
+      "op": "capture",
+      "name": "01-near"
+    },
+    {
+      "op": "input_key",
+      "name": "W",
+      "event": "press"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsActionInRange(12,'focus')==0",
+      "timeout": 6
+    },
+    {
+      "op": "input_key",
+      "name": "W",
+      "event": "release"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.7
+    },
+    {
+      "op": "lua",
+      "code": "QARangeCheck('02-far',0,1)"
+    },
+    {
+      "op": "capture",
+      "name": "02-far"
+    },
+    {
+      "op": "lua",
+      "code": "ClearFocus(); assert(not UnitExists('focus'))"
+    },
+    {
+      "op": "wait",
+      "seconds": 0.7
+    },
+    {
+      "op": "lua",
+      "code": "QARangeCheck('03-no-focus',nil,1)"
+    },
+    {
+      "op": "capture",
+      "name": "03-no-focus"
+    },
+    {
+      "op": "peer_target",
+      "peer": 0,
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "FocusUnit('target'); assert(UnitGUID('focus')==QARangeGuid)"
+    },
+    {
+      "op": "approach",
+      "range": 17,
+      "timeout": 18
+    },
+    {
+      "op": "lua",
+      "code": "TargetUnit('player')"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "IsActionInRange(12,'focus')==1 and UnitIsUnit('target','player') and GetUnitSpeed('player')==0",
+      "timeout": 10
+    },
+    {
+      "op": "wait",
+      "seconds": 0.7
+    },
+    {
+      "op": "lua",
+      "code": "QARangeCheck('04-returned',1,1)"
+    },
+    {
+      "op": "capture",
+      "name": "04-returned"
+    },
+    {
+      "op": "lua",
+      "code": "QARangeObserver=CreateFrame('Frame'); QARangeObserver:RegisterEvent('COMBAT_LOG_EVENT_UNFILTERED'); QARangeObserver:SetScript('OnEvent',function(_,_,...) local _,kind,src,_,_,dst,_,_,id=...; if (kind=='SPELL_CAST_SUCCESS' or kind=='SPELL_HEAL') and src==UnitGUID('player') and id==2050 then QARangeRecipient=dst end end); print('QA_MOVE range-activation'); UseAction(11)"
+    },
+    {
+      "op": "lua_wait",
+      "condition": "QARangeRecipient==QARangeGuid and not UnitCastingInfo('player') and UnitIsUnit('target','player')",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "QARangeObserver:UnregisterAllEvents(); ClearFocus(); ClearTarget(); PickupAction(11); ClearCursor(); PickupAction(12); ClearCursor(); DeleteMacro(QARangeMacro); assert(not HasAction(11) and not HasAction(12))"
+    },
+    {
+      "op": "peer_cleanup",
+      "peer": 0,
+      "timeout": 30
+    }
+  ]
+}

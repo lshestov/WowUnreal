@@ -611,6 +611,7 @@ bool AWowWorldManager::SelectMap(uint32 MapId)
     for(auto& Pair:Lod1Tiles) if(IsValid(Pair.Value)) Pair.Value->Destroy(); Lod1Tiles.Reset();
     SpawnedWmoIds.Reset(); SpawnedDoodadIds.Reset(); ActiveDoodadCount=ActiveWmoGroupCount=0;
     WdtData.Reset(); WdlData.Reset(); CurrentAudioAreaId=0;
+    CinematicFocus.Reset();
     StreamingFocusActor.Reset(); StreamingLoadPosition.Reset(); LastCameraTile=FIntPoint(-9999,-9999);
     MapName=Map->InternalName;
     UE_LOG(LogWowWorld,Log,TEXT("Selected server map %u: %s"),MapId,*MapName);
@@ -1198,6 +1199,10 @@ void AWowWorldManager::UpdateStreaming()
     }
 
     // Unload tiles beyond unload radius
+    // The pawn still collides and sends heartbeats during remote camera shots.
+    TOptional<FIntPoint> PlayerTile;
+    if (CinematicFocus.IsValid() && PC->GetPawn())
+        PlayerTile = FWowCoordinate::WorldToTile(PC->GetPawn()->GetActorLocation());
     TArray<int64> TilesToUnload;
     for (auto& Pair : LoadedTiles)
     {
@@ -1207,6 +1212,7 @@ void AWowWorldManager::UpdateStreaming()
             int32 Dist = FMath::Max(FMath::Abs(Coord.X - CameraTile.X), FMath::Abs(Coord.Y - CameraTile.Y));
             if (Dist > UnloadRadius)
             {
+                if (PlayerTile && GetTileDistance(*PlayerTile, Coord.X, Coord.Y) <= LoadRadius) continue;
                 TilesToUnload.Add(Pair.Key);
             }
         }

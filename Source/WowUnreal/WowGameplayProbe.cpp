@@ -1,4 +1,5 @@
 #include "WowGameplayController.h"
+#include "WowWorldCinematic.h"
 #include "WowConnectionManager.h"
 #include "WowUiTestPeer.h"
 #include "WowQaPlayerFixtures.h"
@@ -3270,6 +3271,123 @@ struct FWowGameplayProbe
         return Done;
     }
 
+#if !UE_BUILD_SHIPPING
+    bool InspectWorldCinematic(AWowGameplayController& C, const FJsonObject& Step)
+    {
+        bool Done = false;
+        // Read the previous rendered camera cache before advancing the track this tick.
+        if (!C.PlayerCameraManager || !C.GetPawn() || !C.UIManager) return false;
+        const auto* Scene = C.WorldCinematic.Get();
+        const auto* Audio = Cast<AWowAudioManager>(UGameplayStatics::GetActorOfClass(&C, AWowAudioManager::StaticClass()));
+        const auto* Manager = Cast<AWowWorldManager>(UGameplayStatics::GetActorOfClass(&C, AWowWorldManager::StaticClass()));
+        if (!Manager || !Audio) return false;
+        const auto& View = C.PlayerCameraManager->GetCameraCacheView();
+        auto Row = MakeShared<FJsonObject>();
+        const auto Bytes = Audio->GetCinematicGeneratedBytes();
+        if (Step.GetBoolField(TEXT("active")))
+        {
+            if (!Scene || !Scene->StartTime || !C.UIManager->IsWorldCinematicActive() || C.bShowMouseCursor ||
+                C.GetViewTarget() != Scene->Camera.Get() || !Scene->Camera.IsValid() ||
+                Scene->Elapsed < Step.GetNumberField(TEXT("seconds"))) return false;
+            const auto& Track = Scene->Tracks[Scene->Segment];
+            const auto* Camera = Scene->Camera.Get();
+            if (!View.Location.Equals(Camera->GetActorLocation(), 1.) ||
+                !View.Rotation.Equals(Camera->GetActorRotation(), .1) ||
+                !FMath::IsNearlyEqual(View.FOV, Camera->GetCameraComponent()->FieldOfView, .05f) ||
+                !Manager->GetStreamingFocus().Equals(View.Location, 1.)) return false;
+            Row->SetNumberField(TEXT("sequence"), Scene->Sequence);
+            Row->SetNumberField(TEXT("camera"), Track.Id);
+            Row->SetNumberField(TEXT("segment"), Scene->Segment);
+            Row->SetNumberField(TEXT("sound"), Track.SoundId);
+            Row->SetNumberField(TEXT("elapsed"), Scene->Elapsed);
+            Row->SetNumberField(TEXT("duration"), Track.Duration);
+        }
+        else if (Scene || C.ConnectionManager->PacketHandler.GetCinematicSequence() || C.UIManager->IsWorldCinematicActive() ||
+            !C.bShowMouseCursor || Bytes || C.GetViewTarget() != C.GetPawn() ||
+            !Manager->GetStreamingFocus().Equals(C.GetPawn()->GetActorLocation(), 1.)) return false;
+        Row->SetNumberField(TEXT("audioBytes"), double(Bytes));
+        Row->SetNumberField(TEXT("fov"), View.FOV);
+        Row->SetStringField(TEXT("eye"), FWowCoordinate::UEToWow(View.Location).ToString());
+        Row->SetStringField(TEXT("rotation"), View.Rotation.ToString());
+        Row->SetStringField(TEXT("pawn"), FWowCoordinate::UEToWow(C.GetPawn()->GetActorLocation()).ToString());
+        Inspections->SetObjectField(Step.GetStringField(TEXT("label")), Row);
+        Done = true;
+        return Done;
+    }
+
+    bool InspectSkyLayers(AWowGameplayController& C, const FJsonObject& Step)
+    {
+        bool Done = false;
+        const auto* Sky = Cast<AWowSkyManager>(
+            UGameplayStatics::GetActorOfClass(C.GetWorld(), AWowSkyManager::StaticClass()));
+        const auto* World = Cast<AWowWorldManager>(
+            UGameplayStatics::GetActorOfClass(C.GetWorld(), AWowWorldManager::StaticClass()));
+        const auto* Mpq = World ? World->GetMpqManager() : nullptr;
+        if (!Sky || !Mpq) return false;
+
+        const FWowSkyboxSelection Selection = Sky->InspectSkyboxSelection();
+        const bool bAboveWater = Sky->GetFogState().CameraLiquidType == 0;
+        const auto Projected = Selection.BuildDrawPlan(bAboveWater, [](const FWowSkyboxLayer&) { return true; });
+        const auto WriteLayer = [Mpq](const FWowSkyboxLayer& Layer)
+        {
+            auto Row = MakeShared<FJsonObject>();
+            Row->SetNumberField(TEXT("id"), Layer.Skybox.ID);
+            Row->SetStringField(TEXT("model"), Layer.Skybox.ModelPath);
+            Row->SetNumberField(TEXT("flags"), Layer.Skybox.Flags);
+            Row->SetNumberField(TEXT("weight"), Layer.Weight);
+            Row->SetBoolField(TEXT("archiveModelPresent"), Layer.HasModel() && Mpq->FileExists(Layer.Skybox.ModelPath));
+            return Row;
+        };
+        const TArray<TSharedPtr<FJsonValue>>* Expected = nullptr;
+        const TArray<TSharedPtr<FJsonValue>>* Weights = nullptr;
+        FString Label;
+        if (!Step.TryGetArrayField(TEXT("areaIds"), Expected) ||
+            !Step.TryGetStringField(TEXT("label"), Label) || Label.IsEmpty())
+        {
+            Failure = TEXT("Sky layer verification requires expected areaIds and label");
+            Finish(C, false);
+            return false;
+        }
+        Done = Selection.AreaLayers.Num() == Expected->Num();
+        if (Step.TryGetArrayField(TEXT("weights"), Weights) && Weights->Num() != Expected->Num())
+        {
+            Failure = TEXT("Sky layer verification requires a weight for each expected area ID");
+            Finish(C, false);
+            return false;
+        }
+        bool bRequireArchive = false;
+        Step.TryGetBoolField(TEXT("requireArchive"), bRequireArchive);
+        auto Row = MakeShared<FJsonObject>();
+        Row->SetNumberField(TEXT("map"), Sky->CurrentMapId);
+        Row->SetNumberField(TEXT("realmMinutes"), Sky->GetTimeOfDay());
+        Row->SetBoolField(TEXT("aboveWater"), bAboveWater);
+        Row->SetBoolField(TEXT("drawBaseIfDrawable"), Projected.bDrawBase);
+        TArray<TSharedPtr<FJsonValue>> Area;
+        for (int32 LayerIndex = 0; LayerIndex < Selection.AreaLayers.Num(); ++LayerIndex)
+        {
+            const FWowSkyboxLayer& Layer = Selection.AreaLayers[LayerIndex];
+            const auto Info = WriteLayer(Layer);
+            if (!Expected->IsValidIndex(LayerIndex) || (*Expected)[LayerIndex]->AsNumber() != Layer.Skybox.ID)
+                Done = false;
+            if (Weights && Weights->IsValidIndex(LayerIndex))
+                Done = Done && FMath::IsNearlyEqual(double(Layer.Weight), (*Weights)[LayerIndex]->AsNumber(), .004);
+            if (bRequireArchive)
+                Done = Done && Info->GetBoolField(TEXT("archiveModelPresent"));
+            Area.Add(MakeShared<FJsonValueObject>(Info));
+        }
+        Row->SetArrayField(TEXT("area"), Area);
+        if (Selection.Override.IsSet())
+            Row->SetObjectField(TEXT("override"), WriteLayer(*Selection.Override));
+
+        bool bExpectedBase = false;
+        if (Step.TryGetBoolField(TEXT("drawBaseIfDrawable"), bExpectedBase))
+            Done = Done && Projected.bDrawBase == bExpectedBase;
+
+        Inspections->SetObjectField(Label, Row);
+        return Done;
+    }
+#endif
+
     void Tick(AWowGameplayController& C)
     {
 #if !UE_BUILD_SHIPPING
@@ -4867,6 +4985,10 @@ struct FWowGameplayProbe
         {
             for(const auto& Character:Connection->GetCachedCharacters()) if(Character.Name==Spec->GetStringField(TEXT("character"))) { Connection->EnterWorld(Character.Guid); Done=true; break; }
         }
+#if !UE_BUILD_SHIPPING
+        else if (Op == TEXT("wait_cinematic"))
+            Done = InspectWorldCinematic(C, *Step);
+#endif
         else if(Op==TEXT("wait_world"))
         {
             const auto* Manager=Cast<AWowWorldManager>(UGameplayStatics::GetActorOfClass(&C,AWowWorldManager::StaticClass()));
@@ -4891,74 +5013,7 @@ struct FWowGameplayProbe
         }
 #if !UE_BUILD_SHIPPING
         else if (Op == TEXT("inspect_sky_layers"))
-        {
-            const auto* Sky = Cast<AWowSkyManager>(
-                UGameplayStatics::GetActorOfClass(C.GetWorld(), AWowSkyManager::StaticClass()));
-            const auto* World = Cast<AWowWorldManager>(
-                UGameplayStatics::GetActorOfClass(C.GetWorld(), AWowWorldManager::StaticClass()));
-            const auto* Mpq = World ? World->GetMpqManager() : nullptr;
-            if (!Sky || !Mpq) return;
-
-            const FWowSkyboxSelection Selection = Sky->InspectSkyboxSelection();
-            const bool bAboveWater = Sky->GetFogState().CameraLiquidType == 0;
-            const auto Projected = Selection.BuildDrawPlan(bAboveWater, [](const FWowSkyboxLayer&) { return true; });
-            const auto WriteLayer = [Mpq](const FWowSkyboxLayer& Layer)
-            {
-                auto Row = MakeShared<FJsonObject>();
-                Row->SetNumberField(TEXT("id"), Layer.Skybox.ID);
-                Row->SetStringField(TEXT("model"), Layer.Skybox.ModelPath);
-                Row->SetNumberField(TEXT("flags"), Layer.Skybox.Flags);
-                Row->SetNumberField(TEXT("weight"), Layer.Weight);
-                Row->SetBoolField(TEXT("archiveModelPresent"), Layer.HasModel() && Mpq->FileExists(Layer.Skybox.ModelPath));
-                return Row;
-            };
-            const TArray<TSharedPtr<FJsonValue>>* Expected = nullptr;
-            const TArray<TSharedPtr<FJsonValue>>* Weights = nullptr;
-            FString Label;
-            if (!Step->TryGetArrayField(TEXT("areaIds"), Expected) ||
-                !Step->TryGetStringField(TEXT("label"), Label) || Label.IsEmpty())
-            {
-                Failure = TEXT("Sky layer verification requires expected areaIds and label");
-                Finish(C, false);
-                return;
-            }
-            Done = Selection.AreaLayers.Num() == Expected->Num();
-            if (Step->TryGetArrayField(TEXT("weights"), Weights) && Weights->Num() != Expected->Num())
-            {
-                Failure = TEXT("Sky layer verification requires a weight for each expected area ID");
-                Finish(C, false);
-                return;
-            }
-            bool bRequireArchive = false;
-            Step->TryGetBoolField(TEXT("requireArchive"), bRequireArchive);
-            auto Row = MakeShared<FJsonObject>();
-            Row->SetNumberField(TEXT("map"), Sky->CurrentMapId);
-            Row->SetNumberField(TEXT("realmMinutes"), Sky->GetTimeOfDay());
-            Row->SetBoolField(TEXT("aboveWater"), bAboveWater);
-            Row->SetBoolField(TEXT("drawBaseIfDrawable"), Projected.bDrawBase);
-            TArray<TSharedPtr<FJsonValue>> Area;
-            for (int32 LayerIndex = 0; LayerIndex < Selection.AreaLayers.Num(); ++LayerIndex)
-            {
-                const FWowSkyboxLayer& Layer = Selection.AreaLayers[LayerIndex];
-                const auto Info = WriteLayer(Layer);
-                if (!Expected->IsValidIndex(LayerIndex) || (*Expected)[LayerIndex]->AsNumber() != Layer.Skybox.ID)
-                    Done = false;
-                if (Weights && Weights->IsValidIndex(LayerIndex))
-                    Done = Done && FMath::IsNearlyEqual(double(Layer.Weight), (*Weights)[LayerIndex]->AsNumber(), .004);
-                if (bRequireArchive)
-                    Done = Done && Info->GetBoolField(TEXT("archiveModelPresent"));
-                Area.Add(MakeShared<FJsonValueObject>(Info));
-            }
-            Row->SetArrayField(TEXT("area"), Area);
-            if (Selection.Override.IsSet())
-                Row->SetObjectField(TEXT("override"), WriteLayer(*Selection.Override));
-
-            bool bExpectedBase = false;
-            if (Step->TryGetBoolField(TEXT("drawBaseIfDrawable"), bExpectedBase))
-                Done = Done && Projected.bDrawBase == bExpectedBase;
-
-            Inspections->SetObjectField(Label, Row);
-        }
+            Done = InspectSkyLayers(C, *Step);
 #endif
         else if (Op==TEXT("water_phase"))
         {

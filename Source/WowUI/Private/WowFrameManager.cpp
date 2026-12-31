@@ -2241,18 +2241,31 @@ void FWowFrameManager::UpdateFrameVisibility(int64 Handle)
     bool Visible=IsFrameHierarchyShown(Handle);
     // An unpositioned structural frame can own regions anchored elsewhere.
     // Its canvas stays transparent while those regions and their children paint.
+    bool bAllowed = !WorldCinematicFrame.IsSet();
     int32 Depth=0;
     for(int64 Ancestor=Handle;Visible && Ancestor>=0 && Depth++<64;Ancestor=GetParentHandle(Ancestor))
     {
         const auto* Parent=Frames.Find(Ancestor);
         if(!Parent) break;
+        if (WorldCinematicFrame.IsSet() && Ancestor == WorldCinematicFrame.GetValue()) bAllowed = true;
         if(!Parent->Def.bVirtual && !Parent->Def.bSetAllPoints && Parent->Def.Anchors.IsEmpty() && !HasExternalRegionAnchors(Parent->Def)) Visible=false;
         if(!Parent->Def.Parent.IsEmpty() && Parent->ParentHandle<0) Visible=false;
     }
     // The raised panel owns its Slate hit path, so clicks pass to the viewport
     // rather than hitting a native widget painted below it.
     const auto Shown = FrameAboveNativeWindows == Handle ? ESlateVisibility::Visible : ESlateVisibility::SelfHitTestInvisible;
-    Entry->Widget->SetVisibility(Visible ? Shown : ESlateVisibility::Collapsed);
+    Entry->Widget->SetVisibility(Visible && bAllowed ? Shown : ESlateVisibility::Collapsed);
+}
+
+void FWowFrameManager::SetWorldCinematicFrame(TOptional<int64> Handle)
+{
+    if (Handle.IsSet() && !WorldCinematicFrame.IsSet())
+    {
+        if (MovingFrame >= 0) StopFrameMovement(MovingFrame);
+        DraggingSlider = DraggingColorSelect = DraggingFrame = HyperlinkPressedFrame = -1;
+    }
+    WorldCinematicFrame = Handle;
+    SyncChildVisibility();
 }
 
 void FWowFrameManager::SyncChildVisibility()

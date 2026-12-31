@@ -44,6 +44,7 @@ FWowPacketHandler::FWowPacketHandler()
     Handlers.Add(WowOpcode::SMSG_LOOT_REMOVED, &FWowPacketHandler::HandleLootRemoved);
     Handlers.Add(WowOpcode::SMSG_LOOT_CLEAR_MONEY, &FWowPacketHandler::HandleLootClearMoney);
     Handlers.Add(WowOpcode::SMSG_LOGIN_VERIFY_WORLD,      &FWowPacketHandler::HandleLoginVerifyWorld);
+    Handlers.Add(WowOpcode::SMSG_TRIGGER_CINEMATIC,       &FWowPacketHandler::HandleTriggerCinematic);
     Handlers.Add(WowOpcode::SMSG_LOGIN_SETTIMESPEED,      &FWowPacketHandler::HandleLoginSetTimeSpeed);
     Handlers.Add(WowOpcode::SMSG_UPDATE_OBJECT,            &FWowPacketHandler::HandleUpdateObject);
     Handlers.Add(WowOpcode::SMSG_COMPRESSED_UPDATE_OBJECT, &FWowPacketHandler::HandleCompressedUpdateObject);
@@ -1930,6 +1931,7 @@ void FWowPacketHandler::HandleNewWorld(FPacketReader& R)
            MapId, X, Y, Z, Orientation, TransportEntry);
 
     RememberResettableInstance(CurrentMapId, MapId);
+    ResetCinematic();
     Barber.Submitted.Reset();
     Barber.Pending = false;
     CloseBarberShop();

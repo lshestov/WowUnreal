@@ -211,6 +211,9 @@ namespace WowOpcode
     inline constexpr uint16 SMSG_MOVE_UNSET_CAN_FLY       = 0x0344;
     inline constexpr uint16 SMSG_EMOTE                   = 0x0103;
     inline constexpr uint16 SMSG_TEXT_EMOTE              = 0x0105;
+    inline constexpr uint16 SMSG_TRIGGER_CINEMATIC      = 0x00FA;
+    inline constexpr uint16 CMSG_NEXT_CINEMATIC_CAMERA  = 0x00FB;
+    inline constexpr uint16 CMSG_COMPLETE_CINEMATIC     = 0x00FC;
     inline constexpr uint16 SMSG_TUTORIAL_FLAGS          = 0x00FD;
     inline constexpr uint16 CMSG_TUTORIAL_FLAG           = 0x00FE;
     inline constexpr uint16 CMSG_TUTORIAL_CLEAR          = 0x00FF;

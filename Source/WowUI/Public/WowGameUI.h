@@ -62,6 +62,7 @@ public:
     void CloseLoot();
     uint32 GetShownQuestId() const;
     bool IsPointerOverWindow(FVector2D DesktopPosition) const;
+    void SetCinematicMode(bool bActive);
     bool CloseActiveWindow();
 
     /** Show or refresh the trade window */

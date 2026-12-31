@@ -65,6 +65,7 @@ const TArray<FBinding>& Defaults()
         {"TARGETPREVIOUSFRIEND","CTRL-SHIFT-TAB",{}},{"TARGETNEARESTENEMYPLAYER","",{}},
         {"TARGETPREVIOUSENEMYPLAYER","",{}},{"TARGETNEARESTFRIENDPLAYER","",{}},
         {"TARGETPREVIOUSFRIENDPLAYER","",{}},
+        {"SCREENSHOT","PRINTSCREEN",{},TEXT("Screenshot()")},
         {"HEADER_VEHICLE","",{}},{"VEHICLEPREVSEAT","",{}},{"VEHICLENEXTSEAT","",{}}
     }; return Values;
 }
@@ -99,7 +100,7 @@ const FBinding* FindBindingCommand(const FString& Command)
 
 bool IsRegisteredCommand(const FString& Command)
 {
-    return SpecialType(Command) || Command == TEXT("SCREENSHOT") || Command == TEXT("TOGGLEWORLDMAPSIZE") ||
+    return SpecialType(Command) || Command == TEXT("TOGGLEWORLDMAPSIZE") ||
         FindBindingCommand(Command);
 }
 

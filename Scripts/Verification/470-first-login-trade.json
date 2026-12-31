@@ -1,0 +1,357 @@
+{
+  "description": "An owned peer offers an empty trade during the first human camera. Check a single silent busy reply. After skipping the camera the same peer can open trade, and the empty deal closes from the visible cancel button.",
+  "qaClass": 1,
+  "qaLevel": 1,
+  "qaGm": false,
+  "qaPeer": true,
+  "peerClass": 8,
+  "peerLevel": 1,
+  "peerOffset": 4,
+  "width": 1280,
+  "height": 900,
+  "qaPacketFrames": [
+    {
+      "name": "server-cinematic",
+      "direction": "rx",
+      "opcode": "00FA",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "start-camera",
+      "direction": "tx",
+      "opcode": "00FB",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "complete-cinematic",
+      "direction": "tx",
+      "opcode": "00FC",
+      "minCount": 1,
+      "maxCount": 1,
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "incomingOfferDuringIntro",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "trade-intro-busy",
+      "minBytes": 12,
+      "maxBytes": 12
+    },
+    {
+      "name": "introBusyReply",
+      "direction": "tx",
+      "opcode": "0118",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "trade-intro-busy",
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "introBusyEcho",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 2,
+      "maxCount": 2,
+      "phase": "trade-intro-busy",
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "introNeverBeginsTrade",
+      "direction": "tx",
+      "opcode": "0117",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "trade-intro-busy"
+    },
+    {
+      "name": "introDoesNotIgnorePeer",
+      "direction": "tx",
+      "opcode": "0119",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "trade-intro-busy"
+    },
+    {
+      "name": "introNeedsNoCancel",
+      "direction": "tx",
+      "opcode": "011C",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "trade-intro-busy"
+    },
+    {
+      "name": "introReceivesNoOpenWindow",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "trade-intro-busy",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "incomingOfferAfterSkip",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "trade-idle-open",
+      "minBytes": 12,
+      "maxBytes": 12
+    },
+    {
+      "name": "idleBeginReply",
+      "direction": "tx",
+      "opcode": "0117",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "trade-idle-open",
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "idleReceivesOpenWindow",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 2,
+      "maxCount": 2,
+      "phase": "trade-idle-open",
+      "minBytes": 8,
+      "maxBytes": 8
+    },
+    {
+      "name": "idleDoesNotReplyBusy",
+      "direction": "tx",
+      "opcode": "0118",
+      "minCount": 0,
+      "maxCount": 0,
+      "phase": "trade-idle-open"
+    },
+    {
+      "name": "visibleCancelEmitsOnce",
+      "direction": "tx",
+      "opcode": "011C",
+      "minCount": 1,
+      "maxCount": 1,
+      "phase": "trade-cancel",
+      "minBytes": 0,
+      "maxBytes": 0
+    },
+    {
+      "name": "realmConfirmsCancel",
+      "direction": "rx",
+      "opcode": "0120",
+      "minCount": 2,
+      "maxCount": 2,
+      "phase": "trade-cancel",
+      "minBytes": 4,
+      "maxBytes": 4
+    },
+    {
+      "name": "noAccept",
+      "direction": "tx",
+      "opcode": "011A",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "noSetItem",
+      "direction": "tx",
+      "opcode": "011D",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "noClearItem",
+      "direction": "tx",
+      "opcode": "011E",
+      "minCount": 0,
+      "maxCount": 0
+    },
+    {
+      "name": "noSendGold",
+      "direction": "tx",
+      "opcode": "011F",
+      "minCount": 0,
+      "maxCount": 0
+    }
+  ],
+  "steps": [
+    {
+      "op": "wait_world",
+      "map": 0,
+      "timeout": 120
+    },
+    {
+      "op": "wait_cinematic",
+      "active": true,
+      "label": "opening",
+      "seconds": 2,
+      "timeout": 27
+    },
+    {
+      "op": "peer_start",
+      "peer": 0,
+      "timeout": 55
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "trade_ignore_watch",
+      "timeout": 8
+    },
+    {
+      "op": "lua",
+      "code": "local q={shows=0,closed=0,error=0,money=GetMoney(),oldBlock=GetCVar('blockTrades')}\nQATradeIntro=q\nassert(UnitName('player'):match('^Uiq[a-z]+$') and QAUiPeerName:match('^Uiq[a-z]+$') and UnitName('player')~=QAUiPeerName)\nassert(GetNumIgnores()==0 and not GetCursorInfo() and not TradeFrame:IsVisible())\nSetCVar('blockTrades','0')\nassert(GetCVar('blockTrades')=='0')\nlocal f=CreateFrame('Frame',nil,UIParent)\nq.observer=f\nf:RegisterEvent('TRADE_SHOW')\nf:RegisterEvent('TRADE_CLOSED')\nf:RegisterEvent('UI_ERROR_MESSAGE')\nf:SetScript('OnEvent',function(_,event,message)\n    if event=='TRADE_SHOW' then q.shows=q.shows+1\n    elseif event=='TRADE_CLOSED' then q.closed=q.closed+1\n    elseif (ERR_PLAYER_BUSY_S and message==format(ERR_PLAYER_BUSY_S,QAUiPeerName)) or (ERR_TRADE_BLOCKED_S and message==format(ERR_TRADE_BLOCKED_S,QAUiPeerName)) then\n        q.error=q.error+1\n    end\nend)\nfunction q.emptyOffer()\n    assert(not GetCursorInfo() and GetMoney()==q.money and GetPlayerTradeMoney()==0 and GetTargetTradeMoney()==0)\n    for i=1,7 do assert(not GetTradePlayerItemLink(i) and not GetTradeTargetItemLink(i)) end\nend"
+    },
+    {
+      "op": "lua",
+      "code": "assert(InCinematic()==1 and CinematicFrame:IsShown() and GetCVar('blockTrades')=='0' and GetNumIgnores()==0); print('QA_MOVE trade-intro-busy')"
+    },
+    {
+      "op": "peer_trade",
+      "peer": 0,
+      "action": "initiate",
+      "timeout": 6
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "trade_ignore_wait_status",
+      "value": 0,
+      "timeout": 9
+    },
+    {
+      "op": "peer_trade_wait_primary_idle",
+      "peer": 0,
+      "timeout": 5
+    },
+    {
+      "op": "lua",
+      "code": "local q=QATradeIntro; assert(InCinematic()==1 and CinematicFrame:IsShown() and not TradeFrame:IsShown() and q.shows==0 and q.closed==0 and q.error==0); q.emptyOffer()"
+    },
+    {
+      "op": "capture",
+      "name": "01-busy-during-intro"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "press"
+    },
+    {
+      "op": "input_key",
+      "name": "Escape",
+      "event": "release"
+    },
+    {
+      "op": "wait_cinematic",
+      "active": false,
+      "label": "skipped",
+      "timeout": 10
+    },
+    {
+      "op": "wait_floor",
+      "timeout": 40
+    },
+    {
+      "op": "peer_wait_for_primary",
+      "peer": 0,
+      "timeout": 16
+    },
+    {
+      "op": "peer_target",
+      "peer": 0,
+      "timeout": 9
+    },
+    {
+      "op": "lua_wait",
+      "condition": "UnitName('target')==QAUiPeerName and UnitIsPlayer('target') and UnitCanCooperate('player','target') and CheckInteractDistance('target',2)",
+      "timeout": 10
+    },
+    {
+      "op": "lua",
+      "code": "assert(UnitName('target')==QAUiPeerName and CheckInteractDistance('target',2) and GetCVar('blockTrades')=='0'); print('QA_MOVE trade-idle-open')"
+    },
+    {
+      "op": "peer_trade",
+      "peer": 0,
+      "action": "initiate",
+      "timeout": 6
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "trade_ignore_wait_status",
+      "value": 2,
+      "timeout": 9
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not InCinematic() and TradeFrame:IsVisible() and TradeFrameRecipientNameText:GetText()==QAUiPeerName and QATradeIntro.shows==1",
+      "timeout": 9
+    },
+    {
+      "op": "lua",
+      "code": "QATradeIntro.emptyOffer(); print('QA_TRADE_INTRO trade-open-after-intro')"
+    },
+    {
+      "op": "capture",
+      "name": "02-trade-open-after-skip",
+      "timeout": 6
+    },
+    {
+      "op": "lua",
+      "code": "print('QA_MOVE trade-cancel')"
+    },
+    {
+      "op": "click_frame",
+      "name": "TradeFrameCancelButton",
+      "nativeMouse": true,
+      "timeout": 8,
+      "label": "click-TradeFrameCancelButton"
+    },
+    {
+      "op": "peer_command",
+      "peer": 0,
+      "action": "trade_ignore_wait_status",
+      "value": 3,
+      "timeout": 9
+    },
+    {
+      "op": "peer_trade_wait_primary_idle",
+      "peer": 0,
+      "timeout": 5
+    },
+    {
+      "op": "lua_wait",
+      "condition": "not TradeFrame:IsVisible() and QATradeIntro.closed>=1",
+      "timeout": 7
+    },
+    {
+      "op": "lua",
+      "code": "QATradeIntro.emptyOffer(); QATradeIntro.observer:UnregisterAllEvents(); SetCVar('blockTrades',QATradeIntro.oldBlock); print('QA_TRADE_INTRO closed-cleanly')"
+    },
+    {
+      "op": "peer_cleanup",
+      "peer": 0,
+      "timeout": 42
+    }
+  ],
+  "qaRace": 1,
+  "qaFirstLoginCinematic": true,
+  "qaLogoutOnFailure": true,
+  "networkTrace": true
+}

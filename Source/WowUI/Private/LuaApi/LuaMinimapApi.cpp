@@ -152,6 +152,13 @@ void WowLuaApi::UpdateMinimapState(lua_State* L)
     uint32 Hash=HashCombineFast(Spell,GetTypeHash(V.CommonKey)); for(const auto& T:Tracking(C)) Hash=HashCombineFast(Hash,T.Spell?T.Spell:GetTypeHash(T.Key));
     if(Hash!=V.TrackingHash) {V.TrackingHash=Hash; Changed(C);}
     if((Initial || ZoomChanged) && C->FrameManager) {C->FrameManager->MinimapZoom=FMath::Clamp(FCString::Atoi(*Cvar(L,Where.Minimap?"minimapInsideZoom":"minimapZoom")),0,5); C->EventSystem->FireEvent(TEXT("MINIMAP_UPDATE_ZOOM"));}
+    // While the server uses the flyby camera for visibility its list describes
+    // the remote area. Query the player area as soon as the viewpoint returns.
+    if (H.GetCinematicSequence())
+    {
+        V.bRefreshAfterCinematic = true;
+        return;
+    }
     uint32 QuestHash=HashCombineFast(H.CurrentMapId,P->GetLevel());
     TArray<uint64> Givers; for(const auto& Pair:C->EntityManager->GetAll()) if((Pair.Value->IsUnit() && Pair.Value->GetField(UnitField::NPC_FLAGS)&2) || Pair.Value->IsGameObject()) Givers.Add(Pair.Key);
     Givers.Sort();
@@ -172,8 +179,14 @@ void WowLuaApi::UpdateMinimapState(lua_State* L)
     QuestHash = HashCombineFast(QuestHash, ForcedReactions);
     for(int32 I=0;I<125;++I) QuestHash=HashCombineFast(QuestHash,P->GetField(PlayerField::BASE+0x000A+I));
     const double Now=FPlatformTime::Seconds();
-    if(QuestHash!=V.QuestgiverHash && Now>=V.NextQuestgiverQuery && C->ConnectionManager->GetState()==EWowSessionState::WorldInGame)
-    {V.QuestgiverHash=QuestHash; V.NextQuestgiverQuery=Now+2; C->ConnectionManager->SendRawPacket(0x417,{});}
+    if ((V.bRefreshAfterCinematic || (QuestHash != V.QuestgiverHash && Now >= V.NextQuestgiverQuery))
+        && C->ConnectionManager->GetState() == EWowSessionState::WorldInGame)
+    {
+        V.bRefreshAfterCinematic = false;
+        V.QuestgiverHash = QuestHash;
+        V.NextQuestgiverQuery = Now + 2;
+        C->ConnectionManager->SendRawPacket(0x417, {});
+    }
     for(auto I=H.QuestGiverStatuses.CreateIterator();I;++I) if(!C->EntityManager->Find(I.Key())) I.RemoveCurrent();
     if(C->FrameManager && H.MinimapPing.Guid && H.MinimapPing.Map==H.CurrentMapId && Now-H.MinimapPing.At<=5.5)
     {

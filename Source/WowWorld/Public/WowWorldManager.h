@@ -107,6 +107,9 @@ public:
     int32 GetInitialTilesLoaded() const { return InitialTilesLoaded; }
 
     /** Whether all initially-queued tiles have finished loading */
+    /** Keep the player's streaming target intact while the camera visits a distant area. */
+    void SetCinematicFocus(AActor* Actor) { CinematicFocus = Actor; LastCameraTile = FIntPoint(-1, -1); }
+    FVector GetStreamingFocus() const;
     bool IsInitialLoadComplete() const;
     bool NeedsTerrainAt(const FVector& Position) const;
     bool IsGroundSupportStreamingAt(const FVector& Feet, double Tolerance) const;
@@ -194,7 +197,13 @@ private:
     bool bStreamingSuspended=false;
     TOptional<FVector> StreamingLoadPosition;
     TWeakObjectPtr<AActor> StreamingFocusActor;
-    FVector StreamingPosition(const FVector& Camera) const { return StreamingLoadPosition.IsSet()?StreamingLoadPosition.GetValue():StreamingFocusActor.IsValid()?StreamingFocusActor->GetActorLocation():Camera; }
+    TWeakObjectPtr<AActor> CinematicFocus;
+    FVector StreamingPosition(const FVector& Camera) const
+    {
+        if (StreamingLoadPosition.IsSet()) return StreamingLoadPosition.GetValue();
+        if (CinematicFocus.IsValid()) return CinematicFocus->GetActorLocation();
+        return StreamingFocusActor.IsValid() ? StreamingFocusActor->GetActorLocation() : Camera;
+    }
     TUniquePtr<FMpqManager> MpqManager;
     TFuture<void> DeferredDbcLoad;
     TUniquePtr<FWowAssetCache> AssetCache;
@@ -308,5 +317,4 @@ private:
     TSet<uint32> SkyWmosWaitingToStart;
     TMap<FString, TSet<uint32>> SkyWmoStartsToRetry;
 #endif
-    FVector GetStreamingFocus() const;
 };

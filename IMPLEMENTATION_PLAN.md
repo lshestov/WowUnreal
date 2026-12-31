@@ -395,7 +395,10 @@ Use the smallest check that distinguishes the fix from the known failure. Reuse 
 - [x] [Quest pages and trainer portraits](Docs/InterfaceStatus.md#quest-pages-and-trainer-portraits). Check offer, progress and reward text, Bronze and parchment pages and the trainer portrait after gossip closes.
 - [x] [Quest decisions and the name above the page](Docs/InterfaceStatus.md#quest-decisions-and-the-name-above-the-page). Resolve a board, an item and a shared quest separately. Keep the native confirmations for PvP and payments, and send a reward decision once.
 - [ ] Compare declining offers without a preceding gossip list and cancelling progress or reward pages across different giver types. Exercise manual retry after an actual missing reward response.
-- [ ] Check the first-login cinematic with an unplayed character. The regular QA character skips this path. Verify camera start, skip, completion and return to player control.
+- [x] [First login and camera return](Docs/WorldAndControlChecks.md#first-login-and-camera-return). Check a fresh character, skip, full playback, incoming trade, movement and the second login.
+- [ ] Check camera changes in a multi-segment sequence. Test the separate recorded movie path (0464 and 0465), including local codec support, a missing file and one completion on skip or playback end.
+- [x] [Macro range on the action bar](Docs/InterfaceStatus.md#range-on-macro-buttons). Check focus, explicit unit, range changes, missing focus and the actual healing recipient.
+- [ ] Compare automatic selection of a single free NPC service with the 12340 ForceGossip flag. Keep paid, coded, quest and follow-up choices under player control.
 - [ ] Continue the [classified inventory](Docs/InterfaceStatus.md#classifying-the-remaining-framexml-calls) and compare stock Lua helpers, item links and chat formatting with build 12340.
 - [x] [Ground spell indicators](Docs/InterfaceStatus.md#ground-spell-indicators) show the radius and range on terrain and inn floors. Compare the pet spell on open ground with a cast by the rock and record the actual server response. Keep vehicle range and liquid surfaces for a separate check.
 - [x] [Main menu performance tooltip](Docs/InterfaceStatus.md#main-menu-performance-tooltip) updates while open and reports sampled Lua usage including a newly loaded addon.

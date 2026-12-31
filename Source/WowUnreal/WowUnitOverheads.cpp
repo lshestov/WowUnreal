@@ -118,6 +118,7 @@ void AWowGameplayController::RemoveUnitNameLayer()
 
 void AWowGameplayController::EndPlay(const EEndPlayReason::Type Reason)
 {
+    EndWorldCinematic(false);
     SetGroundSpellReticleState(EGroundSpellReticle::Hidden);
     if (IsValid(GroundSpellReticle))
     {
@@ -159,6 +160,17 @@ void AWowGameplayController::ApplyUnitScale(AActor* Actor, const FWowEntity& Ent
 
 void AWowGameplayController::RefreshUnitOverheads()
 {
+    if (WorldCinematic)
+    {
+        if (UnitNameLayer.IsValid())
+        {
+            RemoveUnitNameLayer();
+            for (const auto& Pair : UnitOverheads)
+                if (auto* Marker = Pair.Value.Marker.Get()) Marker->SetVisibility(false);
+            NextOverheadUpdate = 0;
+        }
+        return;
+    }
     if (!UIManager || !ConnectionManager || !GetPawn()) return;
     if (!UnitNameLayer.IsValid())
     {

@@ -83,12 +83,23 @@ uint32 ResolveSpell(lua_State* L)
     if(Numeric && FDbcStore::Get().Spells().GetById(Numeric)) return Numeric;
     FString Rank; int32 Parenthesis;
     if(Name.FindChar('(',Parenthesis)) { Rank=Name.Mid(Parenthesis+1); Rank.RemoveFromEnd(TEXT(")")); Name=Name.Left(Parenthesis).TrimEnd(); }
-    uint32 Known=0,Any=0;
+    const auto& Spells=FDbcStore::Get().Spells();
+    const auto Matches=[&](const FSpellDbcEntry& Spell)
+    {
+        return Spell.SpellName.Equals(Name,ESearchCase::IgnoreCase) &&
+            (Rank.IsEmpty() || Spell.Rank.Equals(Rank,ESearchCase::IgnoreCase));
+    };
+    uint32 Known=0;
     // Auto Attack is implicit and may be absent from SMSG_INITIAL_SPELLS.
-    if(const auto* Attack=FDbcStore::Get().Spells().GetById(6603); Attack && Attack->SpellName.Equals(Name,ESearchCase::IgnoreCase) && Rank.IsEmpty()) Known=6603;
-    for(const auto& Row:FDbcStore::Get().Spells().GetAll()) if(Row.SpellName.Equals(Name,ESearchCase::IgnoreCase) && (Rank.IsEmpty() || Row.Rank.Equals(Rank,ESearchCase::IgnoreCase)))
-    { Any=FMath::Max(Any,Row.ID); if(C->ConnectionManager->PacketHandler.KnownSpells.Contains(Row.ID)) Known=FMath::Max(Known,Row.ID); }
-    return Known?Known:Any;
+    if(const auto* Attack=Spells.GetById(6603); Attack && Rank.IsEmpty() && Matches(*Attack)) Known=6603;
+    for (const uint32 Id : C->ConnectionManager->PacketHandler.KnownSpells)
+        if (const auto* Spell=Spells.GetById(Id); Spell && Matches(*Spell)) Known=FMath::Max(Known,Id);
+    if (Known) return Known;
+
+    uint32 Any=0;
+    for (const auto& Spell : Spells.GetAll())
+        if (Matches(Spell)) Any=FMath::Max(Any,Spell.ID);
+    return Any;
 }
 struct FMacroItem { uint32 Id=0; uint64 Guid=0; uint8 Bag=255,Slot=0; };
 FMacroItem ResolveItem(lua_State* L)

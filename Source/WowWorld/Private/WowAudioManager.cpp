@@ -132,6 +132,7 @@ bool AWowAudioManager::ApplyMixerOption(const FString& Name, const FString& Valu
 }
 void AWowAudioManager::ApplyVolumes()
 {
+    if (CinematicSound) CinematicSound->SetVolumeMultiplier(bSoundEnabled && bEffectsEnabled ? MasterVolume * EffectsVolume * CinematicGain : 0);
     const float Volume=(bSoundEnabled && bMusicEnabled?MusicVolume*MasterVolume:0)*(bGlueMode?GlueMusicGain:1);
     auto* Active=bMusicAActive?MusicComponentA.Get():MusicComponentB.Get(); auto* Fading=bMusicAActive?MusicComponentB.Get():MusicComponentA.Get();
     if(Active) Active->SetVolumeMultiplier(CrossfadeProgress*Volume);
@@ -527,6 +528,43 @@ void AWowAudioManager::UpdateGlue()
     if (AmbienceComponent->Sound) AmbienceComponent->Play();
     UE_LOG(LogWowAudio, Log, TEXT("GLUE_MUSIC_PLAY: %s device=%s"), *GlueMusicPath, GetWorld()->GetAudioDevice().IsValid() ? TEXT("active") : TEXT("missing"));
 }
+// Keep a separate handle so skipping a camera never leaves its narration playing.
+void AWowAudioManager::PlayCinematicSound(uint32 Id)
+{
+    StopCinematicSound();
+    if (!Id || bGlueMode || !bSoundEnabled || !bEffectsEnabled) return;
+    const auto* Entry = FDbcStore::Get().SoundEntries().GetById(Id);
+    if (!Entry) return;
+    const FString Path = GetSoundFilePath(Id);
+    if (Path.IsEmpty()) return;
+    auto* Sound = LoadSoundFromMpq(Path);
+    if (!Sound) return;
+    CinematicGain = Entry->VolumeFloat;
+    CinematicSound = NewObject<UAudioComponent>(this);
+    CinematicSound->bAutoActivate = false;
+    CinematicSound->bIsUISound = true;
+    CinematicSound->bAllowSpatialization = false;
+    CinematicSound->SetSound(Sound);
+    CinematicSound->RegisterComponent();
+    ApplyVolumes();
+    CinematicSound->Play();
+}
+
+void AWowAudioManager::StopCinematicSound()
+{
+    if (!CinematicSound) return;
+    CinematicSound->Stop();
+    CinematicSound->SetSound(nullptr);
+    CinematicSound->DestroyComponent();
+    CinematicSound = nullptr;
+}
+
+uint64 AWowAudioManager::GetCinematicGeneratedBytes() const
+{
+    const auto* Wave = CinematicSound ? Cast<UWowPcmSoundWave>(CinematicSound->Sound) : nullptr;
+    return Wave ? Wave->GeneratedBytes.Load() : 0;
+}
+
 void AWowAudioManager::PlayGlueEffect(uint32 Id, double ElapsedSeconds)
 {
     if (!bGlueMode || !bSoundEnabled || !bEffectsEnabled) return;
@@ -565,6 +603,7 @@ float AWowAudioManager::GetMusicGain() const {return MusicComponentA?MusicCompon
 void AWowAudioManager::EndPlay(const EEndPlayReason::Type Reason)
 {
     CancelOutputQuery();
+    StopCinematicSound();
     if (bGlueMode) SetGlueMode(false);
     else
     {

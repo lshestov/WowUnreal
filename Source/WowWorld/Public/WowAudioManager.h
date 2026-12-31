@@ -35,6 +35,9 @@ public:
     void SetGlueMode(bool Enabled, const FString& MusicOverride = FString());
     void PlayGlueEffect(uint32 SoundEntryId, double ElapsedSeconds = 0.0);
     void StopGlueEffects();
+    void PlayCinematicSound(uint32 SoundEntryId);
+    void StopCinematicSound();
+    uint64 GetCinematicGeneratedBytes() const;
     bool IsGlueMusicPlaying() const;
     const FString& GetGlueMusicPath() const { return GlueMusicPath; }
     uint64 GetGlueGeneratedBytes() const;
@@ -167,6 +170,8 @@ private:
     FString GlueMusicPath;
     bool bGlueMode=false,bGlueRequested=false;
     float GlueMusicGain=1,GlueAmbienceGain=1;
+    UPROPERTY() TObjectPtr<UAudioComponent> CinematicSound;
+    float CinematicGain = 1.f;
     UPROPERTY() TArray<TObjectPtr<UAudioComponent>> GlueEffects;
     TArray<double> GlueEffectDeadlines;
     TArray<float> GlueEffectGains;

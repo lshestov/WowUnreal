@@ -2763,7 +2763,7 @@ static FWowEntity* ResolveRangeTarget(lua_State* L,int32 Index)
         ? Context->EntityManager->Find(Context->ConnectionManager->GetTargetGuid()) : nullptr;
 }
 
-static const FWowEntity* FindItemRangeTarget(lua_State* L, int32 TargetArgument, const FSpellDbcEntry& Spell,
+static const FWowEntity* FindSelectedActionRangeTarget(const FWowEntity* Target, const FSpellDbcEntry& Spell,
     const FWowLuaContext& Context, const FWowEntity& Player)
 {
     enum : uint32
@@ -2780,10 +2780,6 @@ static const FWowEntity* FindItemRangeTarget(lua_State* L, int32 TargetArgument,
         AllyCorpse = 0x8000,
     };
 
-    const char* Token = lua_tostring(L, TargetArgument);
-    const uint64 TargetGuid = Token && *Token ? ResolveUnitGuidToken(&Context, UTF8_TO_TCHAR(Token))
-        : Context.ConnectionManager ? Context.ConnectionManager->GetTargetGuid() : 0;
-    const auto* Target = Context.EntityManager->Find(TargetGuid);
     if (!Target) return nullptr;
 
     // Explicit masks and selected-target effects determine whether a range check applies.
@@ -2847,13 +2843,49 @@ static const FWowEntity* FindItemRangeTarget(lua_State* L, int32 TargetArgument,
     return nullptr;
 }
 
+static int PushSelectedActionRange(lua_State* L, uint32 SpellId, uint64 TargetGuid)
+{
+    const auto* Context = WowLuaApi::GetContext(L);
+    const auto* Player = Context && Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
+    const auto* Spell = FDbcStore::Get().Spells().GetById(SpellId);
+    const auto* Target = Player && Spell ? FindSelectedActionRangeTarget(
+        Context->EntityManager->Find(TargetGuid), *Spell, *Context, *Player) : nullptr;
+    return PushSpellRange(L, SpellId, Target, Player, true);
+}
+
 int WowLuaApi::PushItemUseRange(lua_State* L, uint32 SpellId, int32 TargetArgument)
 {
     const auto* Context = GetContext(L);
-    const auto* Player = Context && Context->EntityManager ? Context->EntityManager->GetLocalPlayer() : nullptr;
-    const auto* Spell = FDbcStore::Get().Spells().GetById(SpellId);
-    const auto* Target = Player && Spell ? FindItemRangeTarget(L, TargetArgument, *Spell, *Context, *Player) : nullptr;
-    return PushSpellRange(L, SpellId, Target, Player, true);
+    const char* Token = lua_tostring(L, TargetArgument);
+    const uint64 TargetGuid = Token && *Token ? ResolveUnitGuidToken(Context, UTF8_TO_TCHAR(Token))
+        : Context && Context->ConnectionManager ? Context->ConnectionManager->GetTargetGuid() : 0;
+    return PushSelectedActionRange(L, SpellId, TargetGuid);
+}
+
+static uint32 ActionItemUseSpell(const FWowPacketHandler& Handler, uint32 ItemId)
+{
+    const auto* Item = Handler.ItemTemplates.Find(ItemId);
+    return Item ? Item->UseSpellId : 0;
+}
+
+static uint64 ResolveActionRangeGuid(lua_State* L, int32 UnitArg, int32 MacroUnitArg,
+    const UWowConnectionManager& Connection)
+{
+    uint64 Guid = lua_isstring(L, UnitArg) ? ResolveUnitGuid(L, UnitArg) : 0;
+    if (!Guid && MacroUnitArg && lua_isstring(L, MacroUnitArg)) Guid = ResolveUnitGuid(L, MacroUnitArg);
+    return Guid ? Guid : Connection.GetTargetGuid();
+}
+
+static int L_MacroActionInRange(lua_State* L)
+{
+    const auto* Context = WowLuaApi::GetContext(L);
+    if (!Context || !Context->ConnectionManager) { lua_pushnil(L); return 1; }
+    const auto* Connection = Context->ConnectionManager;
+    const uint32 ItemId = uint32(lua_tointeger(L, 2));
+    const uint32 SpellId = ItemId ? ActionItemUseSpell(Connection->PacketHandler, ItemId)
+        : uint32(lua_tointeger(L, 1));
+
+    return PushSelectedActionRange(L, SpellId, ResolveActionRangeGuid(L, 3, 4, *Connection));
 }
 
 static int L_IsActionInRange(lua_State* L)
@@ -2865,6 +2897,9 @@ static int L_IsActionInRange(lua_State* L)
     if (const auto* Vehicle = VehicleActionAt(Ctx->ConnectionManager, Slot))
         return PushSpellRange(L, Vehicle->ActionId, ResolveRangeTarget(L, 2), Handler.EntityManager.FindUnit(Handler.PetActionBar.PetGuid));
     const uint32 Action=Ctx->ConnectionManager->GetActionSlotData(Slot);
+    if ((Action >> 24) == 128)
+        return PushSelectedActionRange(L, ActionItemUseSpell(Handler, Action & 0x00ffffff),
+            ResolveActionRangeGuid(L, 2, 0, *Ctx->ConnectionManager));
     if (!Action || (Action>>24)!=0) { lua_pushnil(L); return 1; }
     return PushSpellRange(L,Action&0x00ffffff,ResolveRangeTarget(L,2));
 }
@@ -5433,6 +5468,7 @@ void WowLuaApi::RegisterStubs(lua_State* L)
     lua_register(L, "IsUsableAction", L_IsUsableAction);
     lua_register(L, "IsAttackAction", L_IsAttackAction);
     lua_register(L, "IsActionInRange", L_IsActionInRange);
+    lua_register(L, "_IdleWowMacroActionInRange", L_MacroActionInRange);
     lua_register(L, "GetBonusBarOffset", L_GetBonusBarOffset);
     lua_register(L, "GetCurrentActionBarPage", L_GetCurrentActionBarPage);
     lua_register(L, "GetActionBarPage", L_GetCurrentActionBarPage); // WoW 3.3.5 alias

@@ -2147,6 +2147,14 @@ bool FTradeProposalReplies::RunTest(const FString&)
             Handler.CurrentTrade.ProposalReply == EWowTradeProposalReply::BusyUnavailable);
     };
 
+    Handler.HandlePacket(WowOpcode::SMSG_TRIGGER_CINEMATIC, {81, 0, 0, 0});
+    CheckUnavailable(TEXT("A cinematic silently rejects trade without opening a hidden deal"));
+    bBlock = true;
+    CheckUnavailable(TEXT("A cinematic also suppresses the blockTrades warning"));
+    TestEqual(TEXT("Refusing trade preserves the active camera"), Handler.GetCinematicSequence(), 81u);
+    Handler.ResetCinematic();
+    bBlock = false;
+
     Handler.Auction.Guid = 55;
     CheckUnavailable(TEXT("An active auction sends one empty CMSG_BUSY_TRADE with blockTrades off"));
     TestEqual(TEXT("Refusing trade preserves the active auction"), Handler.Auction.Guid, uint64(55));

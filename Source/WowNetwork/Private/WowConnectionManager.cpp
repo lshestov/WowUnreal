@@ -328,6 +328,7 @@ void UWowConnectionManager::EnterWorld(int64 G)
         return;
     }
 
+    PacketHandler.ResetCinematic();
     PacketHandler.EntityManager.LocalPlayerGuid = static_cast<uint64>(G);
     PacketHandler.ResetLocalSheathRequest();
     PacketHandler.ResetLocalStandState();
@@ -359,6 +360,7 @@ void UWowConnectionManager::AwaitWorldEntry()
         if (State != EWowSessionState::WorldEnteringWorld) return;
         // A character rejection leaves the authenticated world socket and roster valid.
         LoginRejection = Reason;
+        PacketHandler.ResetCinematic();
         PacketHandler.EntityManager.LocalPlayerGuid = 0;
         PacketHandler.OnLoginVerifyWorld.Remove(EnterWorldHandle);
         EnterWorldHandle.Reset();
@@ -517,6 +519,7 @@ bool UWowConnectionManager::HandleLogoutPacket(uint16 Opcode, const TArray<uint8
         return WorldSocket == Socket && State == EWowSessionState::WorldInGame && LogoutPhase == ELogoutPhase::Completing;
     };
     PacketHandler.ClearCharacterAccountTimes();
+    PacketHandler.ResetCinematic();
     PacketHandler.LearnedDanceMoves = 0;
     PacketHandler.ResetChatComplaintState();
     PacketHandler.ResetRealmClock();
@@ -1898,9 +1901,9 @@ EWowTradeProposalReply UWowConnectionManager::RespondToTradeProposal(bool bBlock
         const bool bProposerDeadOrGhost = Player &&
             ((Player->GetMaxHealth() > 0 && Player->GetHealth() <= 0) || (Player->GetPlayerFlags() & PlayerGhostFlag));
         const bool bControlLost = PacketHandler.ActiveMoverOverride.IsSet() && !PacketHandler.GetActiveMover();
-        // 12340 treats an active auction, lost client control and a dying proposer as a
-        // silent busy reply. The blockTrades preference is checked after these conditions.
-        if (PacketHandler.Auction.Guid || bControlLost || bProposerDeadOrGhost)
+        // The outstanding camera request spans loading, playback and skip fade.
+        // Silent busy checks follow ignore and take priority over the blockTrades error.
+        if (PacketHandler.GetCinematicSequence() || PacketHandler.Auction.Guid || bControlLost || bProposerDeadOrGhost)
             Trade.ProposalReply = EWowTradeProposalReply::BusyUnavailable;
         else
             Trade.ProposalReply = bBlockIncomingTrades ? EWowTradeProposalReply::BusyBlocked : EWowTradeProposalReply::Begin;
@@ -2320,6 +2323,7 @@ void UWowConnectionManager::ResetCharacterState()
     CancelDeferredItemAction();
     LastResumedItemAction.Reset();
     PacketHandler.CurrentDuel.Clear();
+    PacketHandler.ResetCinematic();
     PacketHandler.Calendar = {};
     PacketHandler.ResetLocalSheathRequest();
     PacketHandler.PetActionBar = FWowPetActionBarState();

@@ -81,12 +81,18 @@ public:
 	void MapCommand(int32 Command);
 	void ProcessPendingReload();
 	void SetWorldUiVisible(bool Visible);
+    void BeginWorldCinematic();
+    void EndWorldCinematic();
+    bool IsWorldCinematicActive() const { return bWorldCinematicActive; }
+    bool ConsumeWorldCinematicStop();
+    bool DispatchWorldCinematicKey(const FString& Key);
 
 private:
     friend class FIdleWowNativeBindingsTest;
     friend class FWowServerMotdTest;
     friend class FWowMirrorTimerTest;
     friend class FWowUnitPowerLifecycleTest;
+    friend class FWowWorldCinematicUiTest;
 	void InitializeCore();
     void DispatchWorldEntryEvents();
     void DispatchPendingServerMotd();
@@ -97,6 +103,11 @@ private:
     void DispatchInstanceResetNotices();
     void OnRunePowerChanged(int32 Slot, bool Ready);
     void OnRuneTypeChanged(int32 Slot);
+    void ApplyWorldUiVisibility();
+    void ShowWorldCinematicUi();
+    void UpdateWorldCinematicBars();
+    void CreateWorldCinematicOverlay();
+    void RequestWorldCinematicStop();
 	UPROPERTY() TObjectPtr<UCanvasPanel> RootCanvas;
 	UPROPERTY() TObjectPtr<UCanvasPanel> RaisedFrameCanvas;
 	UPROPERTY() TObjectPtr<UCanvasPanel> CursorCanvas;
@@ -118,6 +129,16 @@ private:
 	FWowLuaContext* UIContext = nullptr;
     bool bInventoryAlertsDirty = true;
 	bool bUILoaded = false;
+    bool bWorldUiVisible = true;
+    bool bWorldCinematicActive = false;
+    bool bWorldCinematicStartPublished = false;
+    bool bWorldCinematicHudWasShown = false;
+    bool bWorldCinematicStockBars = false;
+    bool bWorldCinematicEscapeFallback = false;
+    enum class EWorldCinematicStop : uint8 { None, Pending, Consumed };
+    EWorldCinematicStop WorldCinematicStop = EWorldCinematicStop::None;
+    TSharedPtr<SWidget> WorldCinematicOverlay;
+    FText WorldCinematicHint;
     bool bWorldEntryPending = false;
     double NextItemComparisonUpdate=0;
     uint32 LastGuildUiRevision = 0;

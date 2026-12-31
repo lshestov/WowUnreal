@@ -1272,17 +1272,56 @@ a departure or a kit change. The editor covers two different seat
 layouts, a non-ejectable seat and a nested vehicle. The live check
 uses the stationary Chopper.
 
-### Remaining direct calls after the quest dialog checks
+### World cinematic controls
+
+On `CINEMATIC_START`, the stock CinematicFrame takes over the screen.
+Its key handler resolves the menu and screenshot bindings. Movement,
+world clicks and other gameplay shortcuts stay inactive until control
+returns. `InCinematic()` returns 1 while active and nil otherwise.
+`StopCinematic()` queues one stop. A call outside playback does nothing.
+On `CINEMATIC_STOP` the interface restores the previous HUD visibility.
+
+See [first login and camera return](WorldAndControlChecks.md#first-login-and-camera-return)
+for the live checks. Prerecorded video sent through 0464 uses a separate
+MovieFrame path. Playback of the local DXGM files remains open.
+
+### Range on macro buttons
+
+[Check 471](../Scripts/Verification/471-macro-focus-range.json) puts
+Lesser Heal on the action bar twice. The direct button uses the selected
+player. The macro uses a friendly focus. Walk away from the focus, clear
+it, select it again and approach. The stock hotkey on the macro should
+turn red out of range and return to grey when the focus is missing or
+in range. The direct button should stay grey throughout. Confirm the
+recipient with the realm's combat log.
+
+The range query follows the displayed spell or item, including the target
+of the matching conditional branch. An explicit valid unit argument has
+priority. A missing conditional branch yields nil. A chosen action with
+no resolved unit can fall back to the current selection. The editor test
+`WowUnreal.Hud.MacroActionRange` covers both cases and an item with and
+without a usable template. Item enchantments that supply a use spell
+independently of the item template still need a separate comparison.
+
+In the Goldshire run the macro initially returned nil for all four
+observations. Build 5E132981D7BB returned 1, 0, nil and 1. The adjacent
+direct button stayed at 1. The out-of-range hotkey turned red. After
+approaching the focus the realm reported the heal on the other player.
+[Check 278](../Scripts/Verification/278-macro-click.json) covers the
+separate direct cast and button-down and button-up paths.
+
+
+### Remaining direct calls after the first login checks
 
 The same 2,796 source fragments contain 17,019 direct calls to 3,957
-names. Of the 289 globals in the first classified list, 114 still
+names. Of the 289 globals in the first classified list, 113 still
 lack functions in this HUD snapshot. Their original classifications
 are useful for choosing tests.
 
 | Original caller classification | Names |
 | --- | ---: |
 | Requires another service or feature | 72 |
-| Uses a different route in this client | 5 |
+| Uses a different route in this client | 4 |
 | Outside the current Windows sample | 25 |
 | Conditional on a specific interaction | 7 |
 | Lua callbacks | 5 |
